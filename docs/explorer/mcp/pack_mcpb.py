@@ -57,7 +57,7 @@ def main():
     }
     files = {
         'manifest.json': json.dumps(manifest, indent=2, ensure_ascii=False),
-        'core.js': None, 'ppc.js': None, 'tricore.js': None, 'LICENSE': os.path.join(EXPLORER, '..', '..', 'LICENSE'),
+        'core.js': None, 'ppc.js': None, 'tricore.js': None, 'c167.js': None, 'LICENSE': os.path.join(EXPLORER, '..', '..', 'LICENSE'),
         'mcp/server.js': None, 'mcp/README.md': None,
     }
     for f in labels:

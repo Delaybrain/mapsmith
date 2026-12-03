@@ -15,6 +15,7 @@ const vm = require('vm');
 const ECU = require('../core.js');
 const PPC = require('../ppc.js');
 const TC = require('../tricore.js');
+const C167 = require('../c167.js');
 
 const VERSION = '1.1.0';
 const log = (...a) => process.stderr.write('[mapsmith] ' + a.join(' ') + '\n');   // stdout is reserved for the protocol
@@ -224,6 +225,8 @@ tool('open_ecu_file', 'Open an ECU flash file from disk as file A (the file you 
       r = { maps: inFile, info: [{ kind: (isXdf ? 'XDF ' : 'A2L ') + path.basename(dp) + (d.moved ? ' (another software version: moved onto this file, ' + Math.round(d.fit * 100) + ' % fit as it was; ' + d.moved.stats.found + ' placed on maps found here, ' + d.moved.stats.counts + ' by stored counts and axes, ' + (d.moved.stats.axes + d.moved.stats.neighbours) + ' by axes or neighbours; names are guesses, about 1 in 10 can be wrong)' : ''), count: inFile.length }], le: inFile.filter((m) => m.le).length * 2 > inFile.length };
     } else r = scan(buf, a.detection, img ? img.base : undefined);
     S.maps = r.maps; S.info = r.info; S.le = r.le; S.tc = r.tc || null; S.tcRefs = null; S.ppcBase = r.ppcBase || 0;
+    // C167 (Bosch ME7): disassemble reads it; a read without addresses runs from 0x800000
+    S.c167 = !S.tc && S.le && C167.isCode(buf).code ? { dpps: C167.dpps(buf), base: img ? img.base : 0x800000 } : null;
     if (a.definition) { S.lab = new Map(); S.packUsed = null; } else applyLabels();
     { const sp = dataSpan(buf); S.calOnly = sp.lo >= 0 && sp.frac < 0.4 && !S.tc ? sp : null; }
     S.values = null; S.refs = null; S.sda = null;
@@ -448,12 +451,13 @@ function mapAtAddr(a) {
 const addrOf = (v) => { const n = ECU.parseHex(String(v)); if (!isFinite(n)) throw new Error('Not an address: ' + v); return n; };
 
 const needCode = () => { if (!S.A) throw new Error('Open an ECU file first.'); if (S.calOnly) throw new Error('File A holds only the calibration area (' + ECU.hex(S.calOnly.lo) + '-' + ECU.hex(S.calOnly.hi - 1) + '); there is no program code in it.'); };
-tool('disassemble', 'Show machine code around an address, with the calibration addresses the code builds and which map they belong to. PowerPC (big-endian: Ford/Delphi, Bosch EDC16, MED9) or TriCore (little-endian: Bosch EDC17 / MED17, Siemens), chosen from the file.',
+tool('disassemble', 'Show machine code around an address, with the calibration addresses the code builds and which map they belong to. PowerPC (big-endian: Ford/Delphi, Bosch EDC16, MED9), TriCore (little-endian: Bosch EDC17 / MED17, Siemens) or C167 (Bosch ME7), chosen from the file.',
   { address: str('Start address, hex (e.g. 0x45024)'), count: num('Instructions, default 40, max 400'), base: str('Memory address of file offset 0, hex, default 0') }, ['address'],
   (a) => {
     needCode();
-    const base = a.base ? addrOf(a.base) : S.tc ? S.tc.base : S.ppcBase || 0, from = (S.tc ? TC.cached(addrOf(a.address)) : addrOf(a.address)) - base, n = Math.min(400, +a.count || 40);
+    const base = a.base ? addrOf(a.base) : S.tc ? S.tc.base : S.c167 ? S.c167.base : S.ppcBase || 0, from = (S.tc ? TC.cached(addrOf(a.address)) : addrOf(a.address)) - base, n = Math.min(400, +a.count || 40);
     if (from < 0 || from >= S.A.work.length) throw new Error('Address outside the file.');
+    if (S.c167) return C167.listing(S.A.work, from & ~1, (from & ~1) + 4 * n, base, { dpps: S.c167.dpps }).slice(0, n).map((r) => ECU.hex(r.addr, 8) + '  ' + r.text.padEnd(34) + (r.ea != null ? '; -> ' + ECU.hex(r.ea) + (mapAtAddr(r.ea - base) ? ' = ' + mapAtAddr(r.ea - base) : '') : '')).join('\n');
     if (S.tc) return TC.listing(S.A.work, from, from + 3 * n, base, { globals: S.tc.globals }).slice(0, n).map((r) => ECU.hex(r.addr, 8) + '  ' + r.raw.toString(16).toUpperCase().padStart(r.len === 2 ? 4 : 8, '0').padEnd(8) + '  ' + tcText(r).padEnd(34) + (r.ea != null ? '; -> ' + ECU.hex(r.ea) + (r.via ? ' (' + r.via + ')' : '') + (mapAtAddr(TC.cached(r.ea) - base) ? ' = ' + mapAtAddr(TC.cached(r.ea) - base) : '') : '')).join('\n');
     return PPC.listing(S.A.work, from, from + 4 * n, base, { sda: sdaOf(base) }).map((r) => ECU.hex(r.addr, 8) + '  ' + r.word.toString(16).toUpperCase().padStart(8, '0') + '  ' + insText(r).padEnd(34) + (r.ea != null ? '; -> ' + ECU.hex(r.ea) + (r.via ? ' (' + r.via + ')' : '') + (mapAtAddr(r.ea - base) ? ' = ' + mapAtAddr(r.ea - base) : '') : '')).join('\n');
   });

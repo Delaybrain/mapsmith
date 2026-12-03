@@ -919,6 +919,7 @@ input.swatch::-moz-color-swatch { border: 0; opacity: 0; }
 <script src="core.js"></script>
 <script src="ppc.js"></script>
 <script src="tricore.js"></script>
+<script src="c167.js"></script>
 <!-- your own label packs (not part of the repository): labels/local.js, loaded when it is there -->
 <script src="labels/local.js" onerror="this.remove()"></script>
 <script>
@@ -1605,6 +1606,12 @@ function scan() {
         if (c.maps.length) { maps = maps.concat(c.maps); info.push(c.info); }
       }
     } catch (e) { console.warn('TriCore code maps', e); }
+  }
+  // C167 (Bosch ME7 and other 16-bit ECUs): the code view reads it; a read without addresses gets base 0x800000.
+  // Maps from its lookup calls are not taken yet: the routines pass the second axis in a way not followed yet.
+  S.c167 = null;
+  if (!S.tc && window.C167 && S.le && !S.calOnly) {
+    try { if (C167.isCode(buf).code) { S.c167 = { dpps: C167.dpps(buf) }; if (!S.base && !S.A.img) { S.base = 0x800000; $('optBase').value = ECU.hex(S.base); S.autoBase = true; } } } catch (e) { console.warn('C167 code', e); }
   }
   // Bosch PowerPC (ME9, MED9, EDC16 ...): maps passed to the lookup routines; MED9 reads without addresses get base 0x400000
   if (!S.tc && window.PPC && PPC.codeMaps && !S.le && (S.det === 'auto' || S.det === 'inline' || S.det === 'both') && !maps.some((m) => m.src === 'delphi')) {
@@ -3012,9 +3019,13 @@ function mapAt(o) {
 // the code view reads TriCore for little-endian files whose program the scan recognised (S.tc), else PowerPC
 const isTc = () => !!(S.tc && S.le && window.TC);
 const tcA = (a) => (isTc() ? TC.cached(a) : a);          // TriCore: 0xA... is the non-cached view of 0x8...
-const noCodeNow = () => (S.le && !isTc()) || !!S.calOnly;
+const isC167 = () => !!(S.c167 && S.le && !S.tc && window.C167);
+const varLen = () => isTc() || isC167();   // instructions of 2 and 4 bytes: the listing starts at a function start
+const noCodeNow = () => (S.le && !isTc() && !isC167()) || !!S.calOnly;
 function codeInfo() {
-  if (!S.code || S.code.buf !== S.A.orig || S.code.base !== S.base) S.code = isTc()
+  if (!S.code || S.code.buf !== S.A.orig || S.code.base !== S.base) S.code = isC167()
+    ? { buf: S.A.orig, base: S.base, c167: true, dpps: S.c167.dpps, sda: [], refs: null, br: null }
+    : isTc()
     ? { buf: S.A.orig, base: S.base, tc: true, globals: S.tc.globals || TC.globals(S.A.orig, S.base), sda: [], refs: null, br: null }
     : { buf: S.A.orig, base: S.base, sda: PPC.sdaBases(S.A.orig, S.base), refs: null, br: null };
   return S.code;
@@ -3022,6 +3033,7 @@ function codeInfo() {
 // listing in one form for both: {addr, len, word, mn, ops, target, kind, ea, via}
 function cvListing(buf, from, to) {
   const c = codeInfo();
+  if (c.c167) return C167.listing(buf, from, to, S.base, { dpps: c.dpps }).map((l) => Object.assign(l, { word: l.raw }));
   if (!c.tc) return PPC.listing(buf, from, to, S.base, { sda: c.sda });
   return TC.listing(buf, from, to, S.base, { globals: c.globals }).map((l) => Object.assign(l, {
     word: l.raw, ea: l.ea != null ? TC.cached(l.ea) : null, target: l.target != null ? TC.cached(l.target) : null,
@@ -3029,6 +3041,7 @@ function cvListing(buf, from, to) {
 }
 // one instruction for the side panel: {mn, ops, raw}
 function cvIns(a) {
+  if (isC167()) { const i = C167.dis(S.A.work, a - S.base, a); return { mn: i.mn, ops: i.text, raw: i.mn + (i.text ? ' ' + i.text : ''), kind: i.kind, target: i.target }; }
   if (!isTc()) return PPC.nice(PPC.word(S.A.work, a - S.base), a);
   const i = TC.decode(S.A.work, a - S.base, a); return { mn: i.mn, ops: i.ops, raw: i.mn + (i.ops ? ' ' + i.ops : ''), kind: i.kind, target: i.target };
 }
@@ -3067,6 +3080,7 @@ const inputHtml = (a) => { const i = inputName(a); return (i.n ? '<b>' + esc(i.n
 const inputText = (a) => { const i = inputName(a); return i.n ? i.n + (i.how === 'axes' ? '?' : '') : 'RAM ' + ECU.hex(a); };
 function codeRefs() {
   const c = codeInfo();
+  if (!c.refs && c.c167) c.refs = C167.refs(S.A.orig, { base: S.base, dpps: c.dpps });
   if (!c.refs) c.refs = c.tc ? TC.refs(S.A.orig, { base: S.base, globals: c.globals }).map((r) => Object.assign(r, { ea: TC.cached(r.ea) })) : PPC.refs(S.A.orig, { base: S.base, sda: c.sda });
   return c.refs;
 }
@@ -3074,6 +3088,14 @@ function codeRefs() {
 function codeBranches() {
   const c = codeInfo(); if (c.br) return c.br;
   const b = S.A.orig, m = new Map();
+  if (c.c167) {
+    for (let o = 0; o + 2 <= b.length;) {
+      const i = C167.dis(b, o, o + S.base);
+      if (i.target != null) { if (!m.has(i.target)) m.set(i.target, []); m.get(i.target).push({ pc: o + S.base, call: i.kind === 'call' }); }
+      o += i.len;
+    }
+    return (c.br = m);
+  }
   if (c.tc) {
     for (let o = 0; o + 2 <= b.length;) {
       const i = TC.decode(b, o, o + S.base);
@@ -3133,6 +3155,13 @@ function addrName(ea) {
 // start of the function that holds a: an address that is called, or the one after the previous blr
 function fnStart(a) {
   const b = S.A.orig;
+  if (isC167()) {   // C167: an address that is called, or the one after ret / rets
+    for (let o = (a - S.base) & ~1, k = 0; k < 8192 && o >= 0; k++, o -= 2) {
+      if (callersOf(o + S.base).length) return o + S.base;
+      if (o >= 2 && (b[o - 2] === 0xcb || b[o - 2] === 0xdb) && b[o - 1] === 0x00) return o + S.base;
+    }
+    return a;
+  }
   if (isTc()) {   // TriCore: an address that is called, or the one after a 16-bit or 32-bit ret
     for (let o = a - S.base, k = 0; k < 8192 && o >= 0; k++, o -= 2) {
       if (callersOf(o + S.base).length) return o + S.base;
@@ -3148,22 +3177,24 @@ function fnStart(a) {
 }
 function fnEnd(a) {
   const b = S.A.orig;
+  if (isC167()) { for (let o = a - S.base, k = 0; k < 8192 && o + 2 <= b.length; k++) { const i = C167.dis(b, o, o + S.base); if (i.kind === 'ret') return o + S.base; o += i.len; } return a; }
   if (isTc()) { for (let o = a - S.base, k = 0; k < 8192 && o + 2 <= b.length; k++) { const i = TC.decode(b, o, o + S.base); if (i.kind === 'ret') return o + S.base; o += i.len; } return a; }
   for (let o = a - S.base, k = 0; k < 4096 && o + 4 <= b.length; k++, o += 4) if (PPC.word(b, o) === 0x4E800020) return o + S.base; return a; }
 function cvStartAt() {   // a sensible first address: where the program sets r2 (its start-up code), else the start
   if (isTc()) { const f = (S.tc.fns || [])[0]; return f ? TC.cached(f.fn) : S.base; }
+  if (isC167()) { let best = null, n = 0; const end = S.base + S.A.orig.length; codeBranches().forEach((l, t) => { if (t < S.base || t >= end) return; const k = l.filter((x) => x.call).length; if (k > n) { n = k; best = t; } }); return best != null ? best : S.base; }
   const r2 = codeInfo().sda.filter((x) => x.reg === 2);
   return r2.length ? r2[r2.length - 1].pc : S.base;
 }
 function cvGo(addr, push, quiet) {
   if (!S.A) return;
   addr = Math.max(S.base, Math.min(S.base + S.A.work.length - 4, addr));
-  addr -= (addr - S.base) & (isTc() ? 1 : 3);
+  addr -= (addr - S.base) & (varLen() ? 1 : 3);
   if (push !== false && S.cv.at != null && S.cv.at !== addr) { S.cv.hist.push(S.cv.at); S.cv.fwd = []; }
   S.cv.data = null;
   // TriCore instructions are 2 or 4 bytes: start at the function start (if near) so the listing stays in step
-  const f = isTc() ? fnStart(addr) : null;
-  S.cv.at = addr; S.cv.start = isTc() ? (addr - f <= 64 ? f : addr) : Math.max(S.base, addr - 4 * 8); S.cv.n = CV_LINES;
+  const f = varLen() ? fnStart(addr) : null;
+  S.cv.at = addr; S.cv.start = varLen() ? (addr - f <= 64 ? f : addr) : Math.max(S.base, addr - 4 * 8); S.cv.n = CV_LINES;
   if (!quiet) renderCode(true);
 }
 // data target of an instruction as a chip: MAP (with its name), RAM (outside the file) or CONST (elsewhere in the file)
@@ -3198,7 +3229,7 @@ const CV_LINES = 160, CV_MAX = 2400;
 function renderCode(scroll) {
   const out = $('cvOut'); if (!out || !S.A) return;
   const noCode = noCodeNow();
-  if ($('cvArch')) $('cvArch').textContent = isTc() ? 'TriCore' : 'PowerPC';
+  if ($('cvArch')) $('cvArch').textContent = isTc() ? 'TriCore' : isC167() ? 'C167' : 'PowerPC';
   $('cvLe').hidden = !noCode; if (noCode) { $('cvLe').innerHTML = noCodeHtml(); bindNoCode($('cvLe')); } $('cvBody').hidden = noCode; $('cvAddr').disabled = noCode;
   $('codeCard').classList.toggle('is-nocode', noCode);
   if (noCode) { $('cvBack').disabled = $('cvFwd').disabled = true; $('cvNote').hidden = true; return; }
@@ -3226,13 +3257,13 @@ function cvMore(d) {
   const anchor = [...out.querySelectorAll('.ln')].find((r) => r.getBoundingClientRect().bottom > (inner ? out.getBoundingClientRect().top : 0));
   const a = anchor ? +anchor.dataset.a : null, y0 = anchor ? anchor.getBoundingClientRect().top : 0;
   const n = S.cv.n || CV_LINES;
-  if (d < 0 && isTc()) {   // TriCore: back to the previous function start, so the listing stays in step
+  if (d < 0 && varLen()) {   // TriCore: back to the previous function start, so the listing stays in step
     let s0 = S.cv.start; for (let k = 0; k < 4 && s0 > S.base && S.cv.start - s0 < 3 * CV_LINES; k++) s0 = fnStart(s0 - 2);
     if (s0 >= S.cv.start) s0 = Math.max(S.base, S.cv.start - 2 * CV_LINES);
     S.cv.n = n + Math.ceil((S.cv.start - s0) / 3); S.cv.start = s0;
   } else if (d < 0) { const add = Math.min(CV_LINES, (S.cv.start - S.base) / 4); S.cv.start -= 4 * add; S.cv.n = n + add; }
   else S.cv.n = n + CV_LINES;
-  if (S.cv.n > CV_MAX) { const drop = S.cv.n - CV_MAX; if (d > 0 && !isTc()) S.cv.start += 4 * drop; S.cv.n = CV_MAX; }
+  if (S.cv.n > CV_MAX) { const drop = S.cv.n - CV_MAX; if (d > 0 && !varLen()) S.cv.start += 4 * drop; S.cv.n = CV_MAX; }
   renderCode();
   const r = a != null && out.querySelector('.ln[data-a="' + a + '"]');
   if (r) { const dy = r.getBoundingClientRect().top - y0; if (inner) out.scrollTop += dy; else window.scrollBy(0, dy); }
@@ -3333,7 +3364,7 @@ function codePanel(m) {
 }
 // a few lines around pc (TriCore: decoded from the function start, so the lines stay in step)
 function cvAround(pc) {
-  if (!isTc()) return cvListing(S.A.orig, Math.max(0, pc - S.base - 8), pc - S.base + 12);
+  if (!varLen()) return cvListing(S.A.orig, Math.max(0, pc - S.base - 8), pc - S.base + 12);
   const f = Math.max(fnStart(pc), pc - 400), L = cvListing(S.A.orig, f - S.base, pc - S.base + 12), k = L.findIndex((l) => l.addr === pc);
   return k < 0 ? L.slice(-6) : L.slice(Math.max(0, k - 3), k + 4);
 }

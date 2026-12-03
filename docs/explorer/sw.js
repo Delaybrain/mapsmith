@@ -2,7 +2,7 @@
 // Network first, so a new version arrives as soon as you are online; ECU files are never cached
 // (they are read by the page itself and never fetched).
 const CACHE = 'mapsmith-1.1.0';
-const FILES = ['./', './index.html', './core.js', './ppc.js', './tricore.js', './ecu-ui.css', './ecu-ui-r2.css', './ecu-ui-r3.css', './ecu-ui-r4.css', './ecu-ui-r5.css', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
+const FILES = ['./', './index.html', './core.js', './ppc.js', './tricore.js', './c167.js', './ecu-ui.css', './ecu-ui-r2.css', './ecu-ui-r3.css', './ecu-ui-r4.css', './ecu-ui-r5.css', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 const OPTIONAL = ['./labels/local.js'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then(async (c) => {

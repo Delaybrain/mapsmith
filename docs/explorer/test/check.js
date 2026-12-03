@@ -287,6 +287,17 @@ if (process.argv[2]) {
     'moved onto the file: all 12 curves 6 bytes later, with their names');
 }
 
+// C167 (ME7): instruction lengths, a listing with a far call, the register walk to the call
+{
+  const C167 = require(path.join(__dirname, '..', 'c167.js'));
+  const code = new Uint8Array([0xe6, 0xfc, 0x0c, 0x11, 0xe6, 0xfd, 0x07, 0x02, 0xda, 0x82, 0x74, 0x62, 0xf2, 0xf4, 0x52, 0x09, 0xdb, 0x00]);
+  const L = C167.listing(code, 0, code.length, 0x800000, { dpps: [0x204, 0x205, 0xe0, 3] });
+  ok(L.map((l) => l.len).join() === '4,4,4,4,2' && L[2].mn === 'calls' && L[2].target === 0x826274 && L[4].kind === 'ret', 'C167: lengths, calls target, rets');
+  ok(L[0].text === 'mov r12, #0x110C' && L[3].ea === 0x810952, 'C167: mov immediate, data address through DPP0');
+  const cl = C167.calls(code, { base: 0x800000 }).calls;
+  ok(cl.length === 1 && cl[0].r[0] === 0x110c && cl[0].r[1] === 0x207, 'C167: R12 / R13 known at the call');
+}
+
 // fault codes: text and the emission rule (shown and restored, never switched off)
 ok(ECU.dtcText(0x0404) === 'P0404' && ECU.dtcText(0xC105) === 'U0105' && ECU.dtcText(0x9864) === 'B1864' && ECU.dtcText(0) === '', 'fault code text P/C/B/U');
 ok(ECU.dtcEmission(0x0404) && ECU.dtcEmission(0x1000) && ECU.dtcEmission(0x2002) && ECU.dtcEmission(0x0420), 'EGR, readiness, particulate filter and catalyst codes count as emission-related');

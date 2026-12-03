@@ -16,7 +16,7 @@ A map viewer and editor that runs in the browser. Your file is read by the page 
 
 - **Map directories** in the program (Delphi diesel ECUs): every map with its axes.
 - **Axes in front of the data** (Bosch EDC16 / EDC17, ME7, ME9 / MED9, MED17 and similar): counts and axes in 8 or 16 bit in any mix, padded axes, row or column order, signed values, 2-point axes next to confirmed maps.
-- **Maps from the code** (PowerPC and TriCore): the program passes each map to a lookup routine, either the whole map in the first argument register or the values and the axes in separate registers. Mapsmith finds these routines from their calls and builds the maps from every call, also when the program loads the map pointers from a table behind a base register set at run time.
+- **Maps from the code** (PowerPC and TriCore; C167 / ME7 code can be read in the code view, maps from it come later): the program passes each map to a lookup routine, either the whole map in the first argument register or the values and the axes in separate registers. Mapsmith finds these routines from their calls and builds the maps from every call, also when the program loads the map pointers from a table behind a base register set at run time.
 - **Tables without axes** (pattern search) for maps whose axes are stored elsewhere; with program code in the file they are split where the code says a new object starts.
 - **Ford EEC-IV / EEC-V functions** (older petrol ECUs).
 - **Maps you define by hand.**
