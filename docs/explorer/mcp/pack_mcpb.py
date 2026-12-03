@@ -57,7 +57,7 @@ def main():
     }
     files = {
         'manifest.json': json.dumps(manifest, indent=2, ensure_ascii=False),
-        'core.js': None, 'ppc.js': None, 'tricore.js': None, 'LICENSE.md': None,
+        'core.js': None, 'ppc.js': None, 'tricore.js': None, 'LICENSE': os.path.join(EXPLORER, '..', '..', 'LICENSE'),
         'mcp/server.js': None, 'mcp/README.md': None,
     }
     for f in labels:
@@ -65,7 +65,9 @@ def main():
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
         for name, text in files.items():
-            if text is not None:
+            if text is not None and os.path.isfile(text):
+                z.write(text, name)
+            elif text is not None:
                 z.writestr(name, text)
             else:
                 z.write(os.path.join(EXPLORER, *name.split('/')), name)

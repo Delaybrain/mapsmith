@@ -15,8 +15,12 @@ self.addEventListener('activate', (e) => {
 });
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
-  if (e.request.method !== 'GET' || u.origin !== self.location.origin || u.search) return;   // other sites, demo links: untouched
-  e.respondWith(fetch(e.request).then((r) => {
+  if (e.request.method !== 'GET' || u.origin !== self.location.origin) return;   // other sites: untouched
+  // links with a query (?demo, ?a=...): fresh from the server, not stored; offline the stored page without the query
+  if (u.search) { e.respondWith(fetch(e.request, { cache: 'no-cache' }).catch(() => caches.match(e.request, { ignoreSearch: true }))); return; }
+  // 'no-cache': always ask the server whether the file changed (a cheap 304 when not), never take the browser's
+  // HTTP cache as it is, so a new version shows on the next load
+  e.respondWith(fetch(e.request, { cache: 'no-cache' }).then((r) => {
     if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
     return r;
   }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('./index.html'))));
