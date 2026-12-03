@@ -1966,8 +1966,14 @@ function renderList() {
       if (open) h += rows(ms);
     }
   } else h = rows(list);
+  // fault code list of this software (label pack), at the end of the map list
+  if (S.listMode !== 'values' && dtcPack()) {
+    const dr = dtcRows(), off = dr.filter((r) => r.stock != null && r.cur !== r.stock).length;
+    h += '<div class="group-tools"><button class="btn btn--ghost btn--sm" type="button" data-dtc>Fault codes · ' + dr.length + (off ? ' · ' + off + ' not as stock' : '') + '</button></div>';
+  }
   el.innerHTML = h;
   el.querySelectorAll('[data-suggest]').forEach((b) => b.onclick = openNames);
+  el.querySelectorAll('[data-dtc]').forEach((b) => b.onclick = openDtc);
   S.sameAuto = S.cur;
   $('count').textContent = list.length + ' of ' + cnt.all + (S.listMode === 'values' ? ' values' : ' maps');
 }
