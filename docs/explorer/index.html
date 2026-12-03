@@ -651,6 +651,7 @@ input.swatch::-moz-color-swatch { border: 0; opacity: 0; }
       <div class="fset">
         <div class="fset__title">Names and definitions</div>
         <div class="dropbox"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"></path><circle cx="7.5" cy="8.5" r="1.2"></circle></svg><div style="flex:1;display:flex;flex-direction:column;gap:2px"><b style="font-size:13px">Drop a file on the page or <button type="button" class="linkbtn" id="btnLoadPack">choose…</button></b><span class="help">Label pack .json · TunerPro .xdf · ASAP2 .a2l · saved project</span></div></div>
+        <p class="help" id="packsLoaded"></p>
         <input type="file" id="filePack" accept=".json,.xdf,.a2l,application/json" hidden>
       </div>
     </div>
@@ -4196,7 +4197,7 @@ async function loadPack(file) {
   if (/\.(xdf|a2l)$/i.test(file.name)) return loadDefinition(file);
   try {
     const p = JSON.parse(await file.text());
-    if (p.app === 'mapsmith' || p.app === 'mapsmith') { openProject(p); return; }
+    if (p.app === 'mapsmith' || p.app === 'ecu-explorer') { openProject(p); return; }
     if (!p.labels && !p.maps) throw new Error('no "labels" or "maps" in this file');
     p.name = p.name || file.name;
     S.packs.push(p);
@@ -4967,6 +4968,7 @@ const DET_FIELDS = ['optDet', 'optBlocks', 'optLe', 'optBase'];
 function openSettings() {
   S.setSnap = DET_FIELDS.map((id) => $(id).value);
   setChangedUi(); aiFillSettings(); renderAccentPicker();
+  $('packsLoaded').textContent = S.packs.length ? 'Loaded label packs: ' + S.packs.map((p) => p.name + ' (' + (p.labels ? Object.keys(p.labels).length + ' names' : (p.maps || []).length + ' maps') + ')').join(' · ') : 'No label pack loaded. Your own packs go into labels/local.js next to this page.';
   $('dlgSettings').showModal();
 }
 function setChangedUi() {
