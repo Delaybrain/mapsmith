@@ -291,7 +291,7 @@ tool('compare_files', 'Everything that differs between file A and file B (or, wi
     for (let i = 0; i < len; i++) { if (W[i] === R[i]) continue; total++; if (cover[i]) { inside++; continue; } const l = runs[runs.length - 1]; if (l && i - l.to <= 8) { l.to = i; l.n++; } else runs.push({ from: i, to: i, n: 1 }); }
     const areas = [];
     const pk = S.packUsed && S.packUsed.mode === 'address' ? S.packUsed.pack : null;
-    if (pk) { (pk.regions || []).forEach((r) => areas.push({ from: ECU.parseHex(r.from), to: ECU.parseHex(r.to), name: r.name })); (pk.checksums || []).filter((c) => c.type).forEach((c) => { areas.push({ from: ECU.parseHex(c.at), to: ECU.parseHex(c.at) + 3, name: 'checksum of the ' + c.name }); (c.copies || []).forEach((x) => areas.push({ from: ECU.parseHex(x), to: ECU.parseHex(x) + 3, name: 'copy of the ' + c.name + ' checksum' })); areas.push({ from: ECU.parseHex(c.from), to: ECU.parseHex(c.to) + 3, name: c.name }); }); }
+    if (pk) { (pk.regions || []).forEach((r) => areas.push({ from: ECU.parseHex(r.from), to: ECU.parseHex(r.to), name: r.name })); if (pk.dtcs) areas.push({ from: ECU.parseHex(pk.dtcs.at), to: ECU.parseHex(pk.dtcs.at) + (pk.dtcs.cb || 2) * pk.dtcs.n - 1, name: 'fault code list' }); (pk.checksums || []).filter((c) => c.type).forEach((c) => { areas.push({ from: ECU.parseHex(c.at), to: ECU.parseHex(c.at) + 3, name: 'checksum of the ' + c.name }); (c.copies || []).forEach((x) => areas.push({ from: ECU.parseHex(x), to: ECU.parseHex(x) + 3, name: 'copy of the ' + c.name + ' checksum' })); areas.push({ from: ECU.parseHex(c.from), to: ECU.parseHex(c.to) + 3, name: c.name }); }); }
     const areaOf = (r) => { const h = areas.filter((x) => r.from <= x.to && r.to >= x.from).sort((p, q) => (p.to - p.from) - (q.to - q.from)); return h.length ? h[0].name : ''; };
     rows.sort((p, q) => q.n - p.n);
     const p1 = (v) => (!isFinite(v) ? '-' : (v > 0 ? '+' : '') + v.toFixed(1) + '%');
@@ -648,10 +648,47 @@ tool('set_value', 'Set one single value (see list_values) in the working copy of
     const o = addrOf(a.address), e = findValues().find((x) => x.o === o) || { o, cb: 2, sg: false, s: 1, u: '', n: '' };
     const raw = Math.round(a.raw ? +a.value : +a.value * e.s), max = e.cb === 4 ? 2 ** 32 : 65536;
     if (!isFinite(raw) || (e.sg ? raw < -max / 2 || raw >= max / 2 : raw < 0 || raw >= max)) throw new Error('Value out of range for a ' + e.cb * 8 + '-bit ' + (e.sg ? 'signed' : 'unsigned') + ' value.');
+    const dr = dtcRows().find((r) => o < r.o + r.cb && o + e.cb > r.o);
+    if (dr && dr.emis && raw !== dr.stock) throw new Error('This is the fault code list entry of ' + ECU.dtcText(dr.stock || dr.cur) + ' (emission-related). Mapsmith only restores such codes, it does not switch them off or change them.');
     const before = ECU.readAt(S.A.work, o, e.cb, false, S.le);
     ECU.writeAt(S.A.work, o, e.cb, e.cb === 4 ? raw >>> 0 : raw & 0xffff, S.le, false);
     S.undo.push({ what: 'value ' + ECU.hex(o), rec: [{ o, cb: e.cb, fl: false, before }] });
     return (e.n || 'Value') + ' at ' + ECU.hex(o) + ' set to ' + valText(e, S.A.work) + '. Original: ' + valText(e, S.A.orig) + '.';
+  });
+
+// ------------------------------------------------------------------ fault codes (label pack "dtcs")
+function dtcRows() {
+  const d = S.packUsed && S.packUsed.mode === 'address' ? S.packUsed.pack.dtcs : null;
+  if (!d || !S.A) return [];
+  const at = ECU.parseHex(d.at), cb = d.cb || 2;
+  return Array.from({ length: d.n }, (_, i) => {
+    const o = at + cb * i, cur = ECU.readAt(S.A.work, o, cb, false, S.le), orig = ECU.readAt(S.A.orig, o, cb, false, S.le), stock = d.stock ? d.stock[i] : null;
+    return { i, o, cb, cur, orig, stock, emis: ECU.dtcEmission(cur) || ECU.dtcEmission(stock) || ECU.dtcEmission(orig), name: (d.names || {})[ECU.dtcText(cur || stock || orig)] || '' };
+  });
+}
+tool('list_fault_codes', 'List the fault codes this software stores (label pack field "dtcs"): one entry per fault path, 0 = that check stores no code. Shows which entries differ from stock. Use restore_fault_codes to put entries back to stock; emission-related codes are never switched off.',
+  { not_stock_only: bool('Only entries that differ from stock'), filter: str('Text in the code or its meaning, e.g. P04 or rail') }, [],
+  (a) => {
+    if (!S.A) throw new Error('Open an ECU file first.');
+    let rows = dtcRows();
+    if (!rows.length) return 'The label pack of this software has no fault code list (or no pack matches this file by address).';
+    const d = S.packUsed.pack.dtcs;
+    if (a.not_stock_only) rows = rows.filter((r) => r.stock != null && r.cur !== r.stock);
+    if (a.filter) { const q = String(a.filter).toLowerCase(); rows = rows.filter((r) => (ECU.dtcText(r.cur) + ' ' + ECU.dtcText(r.stock) + ' ' + r.name).toLowerCase().includes(q)); }
+    const st = (r) => (r.stock == null ? '' : r.cur === r.stock ? (r.cur ? 'as stock' : 'empty slot') : r.cur === 0 ? 'OFF' : 'changed');
+    return 'Fault code list at ' + ECU.hex(ECU.parseHex(d.at)) + ', ' + d.n + ' entries. ' + (d.note || '') + '\n' + rows.length + ' shown:\n' + rows.map((r) =>
+      '#' + (r.i + 1) + ' ' + ECU.hex(r.o) + '  ' + (ECU.dtcText(r.cur) || '----') + (r.stock != null ? ' (stock ' + (ECU.dtcText(r.stock) || '----') + ')' : '') + '  ' + st(r) + (r.emis ? ', emission-related' : '') + (r.name ? '  ' + r.name : '')).join('\n');
+  });
+tool('restore_fault_codes', 'Put fault code list entries back to their stock code in the working copy of file A (undo with undo_edit). Give entry numbers from list_fault_codes, or all=true for every entry that differs from stock.',
+  { entries: { type: 'array', items: { type: 'number' }, description: 'Entry numbers (#) from list_fault_codes' }, all: bool('Restore every entry that differs from stock') }, [],
+  (a) => {
+    if (!S.A) throw new Error('Open an ECU file first.');
+    const rows = dtcRows(); if (!rows.length) throw new Error('No fault code list in the label pack of this software.');
+    const pick = a.all ? rows.filter((r) => r.stock != null && r.cur !== r.stock) : (a.entries || []).map((k) => rows[k - 1]).filter((r) => r && r.stock != null && r.cur !== r.stock);
+    if (!pick.length) return 'Nothing to restore: the chosen entries are as stock.';
+    const rec = pick.map((r) => { const before = ECU.readAt(S.A.work, r.o, r.cb, false, S.le); ECU.writeAt(S.A.work, r.o, r.cb, r.stock, S.le, false); return { o: r.o, cb: r.cb, fl: false, before }; });
+    S.undo.push({ what: pick.length + ' fault code(s) restored', rec });
+    return 'Restored ' + pick.length + ' entr' + (pick.length === 1 ? 'y' : 'ies') + ': ' + pick.map((r) => '#' + (r.i + 1) + ' ' + ECU.dtcText(r.stock)).join(', ') + '. The list sits in the program code area: its checksum changes (save_ecu_file corrects it when the pack knows the checksum and correction is on, otherwise the flash tool must).';
   });
 
 // ------------------------------------------------------------------ templates (label pack "templates", experimental)

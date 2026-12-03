@@ -951,6 +951,23 @@
     return { matched: out, mode: 'shape' };
   };
 
+  /* ---------- fault codes (label pack field "dtcs") ---------- */
+  // A stored 16-bit code as text, SAE J2012 layout: top 2 bits P/C/B/U, then 4 hex digits. 0 = no code.
+  ECU.dtcText = function (w) {
+    if (!w) return '';
+    return 'PCBU'[(w >>> 14) & 3] + ((w >>> 12) & 3) + (w & 0xfff).toString(16).toUpperCase().padStart(3, '0');
+  };
+  // Codes of emission controls: oxygen and NOx sensors, EGR, secondary air, catalyst, evaporative system, exhaust
+  // temperature and pressure, particulate filter, SCR, intake runner / swirl control, readiness (P1000).
+  // Mapsmith shows and restores them, but never switches one off.
+  const EMISSION = [[0x0130, 0x0167], [0x0400, 0x04ff], [0x0544, 0x0547], [0x1000, 0x1000], [0x2000, 0x20ff],
+    [0x2195, 0x219f], [0x2200, 0x221f], [0x2231, 0x2234], [0x2270, 0x2275], [0x2400, 0x24ff]];
+  ECU.dtcEmission = function (w) {
+    if (!w || ((w >>> 14) & 3) !== 0) return false;                  // P codes only
+    const d = w & 0x3fff;                                             // first digit + 3 hex digits, e.g. 0x0404 = P0404
+    return EMISSION.some(([a, b]) => d >= a && d <= b);
+  };
+
   /* ---------- maps found from the calls of lookup routines (TriCore, PowerPC) ---------- */
   // Shape checks on file offsets, for both byte orders: a stand-alone axis [n][points] and a map that starts with
   // its counts ([n][X] for a curve, [nx][ny][X][Y] for a map), counts and points 8 or 16 bit.

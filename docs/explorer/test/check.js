@@ -266,5 +266,10 @@ if (process.argv[2]) {
   ok(!TC.isCode(new Uint8Array(4096)).code, 'empty data is not taken for code');
 }
 
+// fault codes: text and the emission rule (shown and restored, never switched off)
+ok(ECU.dtcText(0x0404) === 'P0404' && ECU.dtcText(0xC105) === 'U0105' && ECU.dtcText(0x9864) === 'B1864' && ECU.dtcText(0) === '', 'fault code text P/C/B/U');
+ok(ECU.dtcEmission(0x0404) && ECU.dtcEmission(0x1000) && ECU.dtcEmission(0x2002) && ECU.dtcEmission(0x0420), 'EGR, readiness, particulate filter and catalyst codes count as emission-related');
+ok(!ECU.dtcEmission(0x0335) && !ECU.dtcEmission(0x0190) && !ECU.dtcEmission(0xC105) && !ECU.dtcEmission(0), 'sensor, rail and network codes do not');
+
 console.log(fails ? fails + ' FAILED' : 'all checks passed');
 process.exit(fails ? 1 : 0);
