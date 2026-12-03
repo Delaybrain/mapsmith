@@ -16,7 +16,7 @@ Runs in your browser. Your files are read by the page itself and never uploaded.
 
 <p align="center">
 <img alt="Licence: GPL-3.0" src="https://img.shields.io/badge/licence-GPL--3.0-1F5FD1">
-<img alt="Version 1.0.1" src="https://img.shields.io/badge/version-1.0.1-1F5FD1">
+<img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-1F5FD1">
 <img alt="Works offline" src="https://img.shields.io/badge/works-offline-2E7D32">
 <img alt="No install, no account" src="https://img.shields.io/badge/no%20install-no%20account-2E7D32">
 </p>
@@ -36,7 +36,7 @@ Runs in your browser. Your files are read by the page itself and never uploaded.
 - **Puts logs on the maps**: where the engine really ran, which limiter was active, full-throttle pulls with an estimated power curve.
 - **Edits safely**: view-only by default, undo / redo, copies of a map edited together, a check before saving (large changes, axes that stop rising, values above a limit in the code), a new file every time.
 - **Compares** two files or many versions of one ECU, and keeps your changes as recipes that can be applied to another software version.
-- **Connector for Claude** ([docs/explorer/mcp](docs/explorer/mcp/)): the same tools for Claude Desktop or Claude Code.
+- **Connector for Claude**: the same tools for Claude Desktop or Claude Code. For Claude Desktop download `mapsmith.mcpb` from the [latest release](https://github.com/Delaybrain/mapsmith/releases/latest) and double-click it; setup for Claude Code in [docs/explorer/mcp](docs/explorer/mcp/).
 
 | Compare two files cell by cell | Every map that differs, at a glance |
 |---|---|

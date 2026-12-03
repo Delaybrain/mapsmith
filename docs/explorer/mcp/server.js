@@ -16,7 +16,7 @@ const ECU = require('../core.js');
 const PPC = require('../ppc.js');
 const TC = require('../tricore.js');
 
-const VERSION = '1.0.1';
+const VERSION = '1.1.0';
 const log = (...a) => process.stderr.write('[mapsmith] ' + a.join(' ') + '\n');   // stdout is reserved for the protocol
 
 // ------------------------------------------------------------------ label packs (labels/*.js)

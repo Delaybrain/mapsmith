@@ -50,7 +50,9 @@ Open *Settings → Developer → Edit config*. This opens `claude_desktop_config
 Then restart Claude Desktop. The tools appear under the tools icon in the chat.
 
 ### Claude Desktop, one file (extension)
-`python pack_mcpb.py` builds `dist/mapsmith.mcpb` from the same files. In Claude Desktop, open *Settings → Extensions* and install the file (or double-click it). Claude Desktop brings Node.js on Windows and macOS. Only the public label packs go into the file; `--include-local-labels` adds the others for your own use.
+The easy way: download `mapsmith.mcpb` from the [latest release](https://github.com/Delaybrain/mapsmith/releases/latest), then in Claude Desktop open *Settings → Extensions* and install it (or double-click the file).
+
+To build it yourself: `python pack_mcpb.py` builds `dist/mapsmith.mcpb` from the same files. In Claude Desktop, open *Settings → Extensions* and install the file (or double-click it). Claude Desktop brings Node.js on Windows and macOS. Only the public label packs go into the file; `--include-local-labels` adds the others for your own use.
 
 ### Claude Code
 
