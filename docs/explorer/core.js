@@ -976,20 +976,29 @@
     const N = buf.length;
     const rd = (o, w) => (w === 1 ? buf[o] : le ? buf[o] | (buf[o + 1] << 8) : (buf[o] << 8) | buf[o + 1]);
     const even = (o, w) => (w === 2 && (o & 1) ? o + 1 : o);
+    // rising axis points: 'u' read unsigned, 's' only when read as signed (temperatures from -40, offsets), else false
+    const rdS = (o, w) => { const v = rd(o, w); return w === 1 ? (v > 127 ? v - 256 : v) : v > 32767 ? v - 65536 : v; };
+    const rises = (o, n, w, R) => {
+      let k = 1; while (k < n && R(o + w * k, w) > R(o + w * (k - 1), w)) k++;
+      if (k < Math.max(2, Math.ceil(n / 2))) return false;
+      const last = R(o + w * (k - 1), w);
+      for (let i = k; i < n; i++) if (R(o + w * i, w) !== last) return false;
+      return true;
+    };
     const rising = (o, n, w) => {
       if (o < 0 || o + n * w > N) return false;
-      let k = 1; while (k < n && rd(o + w * k, w) > rd(o + w * (k - 1), w)) k++;
-      if (k < Math.max(2, Math.ceil(n / 2))) return false;
-      const last = rd(o + w * (k - 1), w); if (w === 2 && last === 0xffff) return false;
-      for (let i = k; i < n; i++) if (rd(o + w * i, w) !== last) return false;
-      return true;
+      if (rises(o, n, w, rd)) { const last = rd(o + w * (n - 1), w); return w === 2 && last === 0xffff ? false : 'u'; }
+      // signed: only when it starts below zero and goes above it (else an unsigned reading would have risen too)
+      if (rdS(o, w) < 0 && rises(o, n, w, rdS) && rdS(o + w * (n - 1), w) > 0) return 's';
+      return false;
     };
     const axisObj = (o) => {
       if (o < 0 || o + 3 > N) return null;
       const n16 = rd(o, 2), n8 = buf[o];
-      if (!(o & 1) && n16 >= 2 && n16 <= MAXN && rising(o + 2, n16, 2)) return { n: n16, at: o + 2, cb: 2, end: o + 2 + 2 * n16 };
-      if (n8 >= 2 && n8 <= MAXN && rising(o + 1, n8, 1)) return { n: n8, at: o + 1, cb: 1, end: o + 1 + n8 };
-      if (n8 >= 2 && n8 <= MAXN && rising(even(o + 1, 2), n8, 2)) { const at = even(o + 1, 2); return { n: n8, at, cb: 2, end: at + 2 * n8 }; }
+      let sg;
+      if (!(o & 1) && n16 >= 2 && n16 <= MAXN && (sg = rising(o + 2, n16, 2))) return { n: n16, at: o + 2, cb: 2, end: o + 2 + 2 * n16, sg };
+      if (n8 >= 2 && n8 <= MAXN && (sg = rising(o + 1, n8, 1))) return { n: n8, at: o + 1, cb: 1, end: o + 1 + n8, sg };
+      if (n8 >= 2 && n8 <= MAXN && (sg = rising(even(o + 1, 2), n8, 2))) { const at = even(o + 1, 2); return { n: n8, at, cb: 2, end: at + 2 * n8, sg }; }
       return null;
     };
     const inlineAt = (o) => {
@@ -1000,13 +1009,13 @@
       for (const [nx, ny, s0] of heads) {
         if (nx < 2 || nx > MAXN || ny < 2 || ny > MAXN) continue;
         for (const wx of [2, 1]) for (const wy of [2, 1]) {
-          const X = even(s0, wx); if (!rising(X, nx, wx)) continue;
-          const Y = even(X + wx * nx, wy); if (!rising(Y, ny, wy)) continue;
-          return { type: '2D', nx, ny, X, xcb: wx, Y, ycb: wy, Zraw: Y + wy * ny };
+          const X = even(s0, wx), sx = rising(X, nx, wx); if (!sx) continue;
+          const Y = even(X + wx * nx, wy), sy = rising(Y, ny, wy); if (!sy) continue;
+          return { type: '2D', nx, ny, X, xcb: wx, Y, ycb: wy, Zraw: Y + wy * ny, xs: sx, ys: sy };
         }
       }
       const a = axisObj(o);
-      if (a) return { type: '1D', nx: a.n, ny: 1, X: a.at, xcb: a.cb, Y: null, ycb: null, Zraw: a.end };
+      if (a) return { type: '1D', nx: a.n, ny: 1, X: a.at, xcb: a.cb, Y: null, ycb: null, Zraw: a.end, xs: a.sg };
       return null;
     };
     return { rd, even, rising, axisObj, inlineAt };
@@ -1068,16 +1077,16 @@
       fns.push({ fn: t, calls: list.length, kind, twoD: kind === 'hdr' ? null : !!ys, cb, slots: kind === 'hdr' ? [kh] : [kv, kx, ky] });
       list.forEach((c, i) => {
         let m = null;
-        if (kind === 'hdr' && hdr[i]) { const h = hdr[i]; m = { type: h.type, nx: h.nx, ny: h.ny, X: h.X, Y: h.Y, Z: even(h.Zraw, cb), cb, xcb: h.xcb, ycb: h.ycb || undefined, start: c.a[kh] }; }
+        if (kind === 'hdr' && hdr[i]) { const h = hdr[i]; m = { type: h.type, nx: h.nx, ny: h.ny, X: h.X, Y: h.Y, Z: even(h.Zraw, cb), cb, xcb: h.xcb, ycb: h.ycb || undefined, start: c.a[kh], sx: h.xs, sy: h.ys }; }
         if (kind === 'sep' && sep[i] && c.a[kv] >= 0) {
           const y = ys ? ys[i] : null; if (ys && !y) return;
           const z = even(c.a[kv], cb);
-          m = { type: y ? '2D' : '1D', nx: sep[i].n, ny: y ? y.n : 1, X: sep[i].at, Y: y ? y.at : null, Z: z, cb, xcb: sep[i].cb, ycb: y ? y.cb : undefined, start: z };
+          m = { type: y ? '2D' : '1D', nx: sep[i].n, ny: y ? y.n : 1, X: sep[i].at, Y: y ? y.at : null, Z: z, cb, xcb: sep[i].cb, ycb: y ? y.cb : undefined, start: z, sx: sep[i].sg, sy: y ? y.sg : null };
         }
         if (!m || m.Z + m.cb * m.nx * m.ny > N) return;
         const old = maps.get(m.Z);
         if (old) { if (!old.pcs.includes(c.pc)) old.pcs.push(c.pc); return; }
-        m.end = m.Z + m.cb * m.nx * m.ny; m.xs = 'u'; m.ys = 'u'; m.fn = t; m.pcs = [c.pc]; m.layout = kind === 'hdr' ? 'code' : 'code-sep';
+        m.end = m.Z + m.cb * m.nx * m.ny; m.xs = m.sx === 's' ? 's' : 'u'; m.ys = m.sy === 's' ? 's' : 'u'; delete m.sx; delete m.sy; m.fn = t; m.pcs = [c.pc]; m.layout = kind === 'hdr' ? 'code' : 'code-sep';
         maps.set(m.Z, m);
       });
     });
