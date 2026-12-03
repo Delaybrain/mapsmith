@@ -985,6 +985,16 @@
       for (let i = k; i < n; i++) if (R(o + w * i, w) !== last) return false;
       return true;
     };
+    // float32 points (Siemens kl_r32_r32): finite, strictly rising for at least half, the rest may repeat
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    const risingF = (o, n) => {
+      if (o < 0 || o + 4 * n > N || n < 2) return false;
+      const f = (i) => dv.getFloat32(o + 4 * i, le);
+      let k = 1; while (k < n && Number.isFinite(f(k)) && Number.isFinite(f(k - 1)) && f(k) > f(k - 1) && Math.abs(f(k)) < 1e7) k++;
+      if (k < Math.max(2, Math.ceil(n / 2))) return false;
+      for (let i = k; i < n; i++) if (f(i) !== f(k - 1)) return false;
+      return true;
+    };
     const rising = (o, n, w) => {
       if (o < 0 || o + n * w > N) return false;
       if (rises(o, n, w, rd)) { const last = rd(o + w * (n - 1), w); return w === 2 && last === 0xffff ? false : 'u'; }
@@ -997,6 +1007,9 @@
       const n16 = rd(o, 2), n8 = buf[o];
       let sg;
       if (!(o & 1) && n16 >= 2 && n16 <= MAXN && (sg = rising(o + 2, n16, 2))) return { n: n16, at: o + 2, cb: 2, end: o + 2 + 2 * n16, sg };
+      // 16-bit count with 8-bit points, or with float32 points
+      if (!(o & 1) && n16 >= 2 && n16 <= MAXN && (sg = rising(o + 2, n16, 1))) return { n: n16, at: o + 2, cb: 1, end: o + 2 + n16, sg };
+      if (!(o & 1) && n16 >= 2 && n16 <= MAXN && risingF(o + 2, n16)) return { n: n16, at: o + 2, cb: 4, fl: true, end: o + 2 + 4 * n16, sg: 's' };
       if (n8 >= 2 && n8 <= MAXN && (sg = rising(o + 1, n8, 1))) return { n: n8, at: o + 1, cb: 1, end: o + 1 + n8, sg };
       if (n8 >= 2 && n8 <= MAXN && (sg = rising(even(o + 1, 2), n8, 2))) { const at = even(o + 1, 2); return { n: n8, at, cb: 2, end: at + 2 * n8, sg }; }
       return null;
@@ -1015,7 +1028,7 @@
         }
       }
       const a = axisObj(o);
-      if (a) return { type: '1D', nx: a.n, ny: 1, X: a.at, xcb: a.cb, Y: null, ycb: null, Zraw: a.end, xs: a.sg };
+      if (a) return { type: '1D', nx: a.n, ny: 1, X: a.at, xcb: a.cb, Y: null, ycb: null, Zraw: a.end, xs: a.sg, fl: !!a.fl };
       return null;
     };
     return { rd, even, rising, axisObj, inlineAt };
@@ -1073,11 +1086,13 @@
         if (nx != null) { if (even(z, 2) + 2 * n <= nx) fit2++; else if (z + n <= nx) over2++; }
         for (const w of [1, 2]) score[w] += rough(even(z, w), n, w);
       });
-      const cb = over2 > 0 && over2 >= (fit2 + over2) * 0.2 ? 1 : fit2 > 0 && !over2 ? 2 : score[2] <= score[1] ? 2 : 1;
+      // float objects (axis points float32): the values are float32 too
+      const nF = kind === 'hdr' ? hdr.filter((h) => h && h.fl).length : 0, isF = nF * 2 > nH;
+      const cb = isF ? 4 : over2 > 0 && over2 >= (fit2 + over2) * 0.2 ? 1 : fit2 > 0 && !over2 ? 2 : score[2] <= score[1] ? 2 : 1;
       fns.push({ fn: t, calls: list.length, kind, twoD: kind === 'hdr' ? null : !!ys, cb, slots: kind === 'hdr' ? [kh] : [kv, kx, ky] });
       list.forEach((c, i) => {
         let m = null;
-        if (kind === 'hdr' && hdr[i]) { const h = hdr[i]; m = { type: h.type, nx: h.nx, ny: h.ny, X: h.X, Y: h.Y, Z: even(h.Zraw, cb), cb, xcb: h.xcb, ycb: h.ycb || undefined, start: c.a[kh], sx: h.xs, sy: h.ys }; }
+        if (kind === 'hdr' && hdr[i]) { const h = hdr[i]; if (!!h.fl !== isF) return; m = { type: h.type, nx: h.nx, ny: h.ny, X: h.X, Y: h.Y, Z: isF ? h.Zraw : even(h.Zraw, cb), cb, xcb: h.xcb, ycb: h.ycb || undefined, start: c.a[kh], sx: h.xs, sy: h.ys }; if (isF) { m.fl = true; m.xfl = true; } }
         if (kind === 'sep' && sep[i] && c.a[kv] >= 0) {
           const y = ys ? ys[i] : null; if (ys && !y) return;
           const z = even(c.a[kv], cb);
@@ -1134,12 +1149,36 @@
     return out;
   };
   // code maps that do not overlap a map already known (or each other); numbered c0, c1 ...
+  // Maps from the code next to the maps found otherwise. A map the program passes to a lookup routine is the better
+  // evidence: it replaces pattern-search maps (inline, tables) that overlap it, unless one of them is the same map
+  // (same start, same size). Maps from a directory, a definition or the user are never replaced. `existing` is
+  // changed in place (replaced maps removed); returns the maps added.
   ECU.addCodeMaps = function (existing, maps, le) {
+    existing = existing || [];
     const span = (m) => { const s = m.start != null ? m.start : m.Z, e = m.end != null ? m.end : m.Z + (m.cb || 2) * m.nx * m.ny; return [s, e]; };
-    const taken = (existing || []).map(span).sort((p, q) => p[0] - q[0]);
-    const hits = (s, e) => { let lo = 0, hi = taken.length - 1; while (lo <= hi) { const m = (lo + hi) >> 1; if (taken[m][1] <= s) lo = m + 1; else hi = m - 1; } return lo < taken.length && taken[lo][0] < e; };
-    const added = []; let lastEnd = -1;
-    for (const m of maps) { const [s, e] = span(m); if (s < lastEnd || hits(s, e)) continue; added.push(m); lastEnd = e; }
+    const weak = (m) => m.src === 'inline' || m.src === 'block';
+    const taken = existing.map((m, i) => { const [s, e] = span(m); return { s, e, i }; }).sort((p, q) => p.s - q.s);
+    const over = (s, e) => {   // existing maps overlapping [s, e)
+      let lo = 0, hi = taken.length - 1; while (lo <= hi) { const k = (lo + hi) >> 1; if (taken[k].s < s) lo = k + 1; else hi = k - 1; }
+      const out = []; for (let k = Math.max(0, lo - 8); k < taken.length && taken[k].s < e; k++) if (taken[k].e > s && !taken[k].gone) out.push(taken[k]);
+      return out;
+    };
+    // among the code maps themselves: 2D before 1D, then the bigger one, then the one called more often; a map that
+    // overlaps one already taken is left out (a pointer into the middle of an object is not a map of its own)
+    const added = [], acc = [];
+    const clash = (s, e) => acc.some(([a, b]) => a < e && b > s);
+    const order = maps.slice().sort((p, q) => (q.ny > 1) - (p.ny > 1) || q.nx * q.ny - p.nx * p.ny || (q.pcs ? q.pcs.length : 0) - (p.pcs ? p.pcs.length : 0) || p.Z - q.Z);
+    for (const m of order) {
+      const [s, e] = span(m); if (clash(s, e)) continue;
+      const ov = over(s, e);
+      if (ov.some((t) => !weak(existing[t.i]))) continue;
+      if (ov.some((t) => { const x = existing[t.i]; return t.s === s && x.nx * x.ny === m.nx * m.ny; })) continue;
+      ov.forEach((t) => { t.gone = true; });
+      added.push(m); acc.push([s, e]);
+    }
+    added.sort((p, q) => p.Z - q.Z);
+    const gone = new Set(taken.filter((t) => t.gone).map((t) => t.i));
+    if (gone.size) { const keep = existing.filter((x, i) => !gone.has(i)); existing.length = 0; existing.push(...keep); }
     added.forEach((m, i) => { m.idx = 'c' + i; m.id = 'c' + m.Z.toString(16); m.desc = m.start; m.src = 'code'; m.le = !!le; });
     return added;
   };

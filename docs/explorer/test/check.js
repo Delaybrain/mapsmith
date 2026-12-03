@@ -287,6 +287,19 @@ if (process.argv[2]) {
     'moved onto the file: all 12 curves 6 bytes later, with their names');
 }
 
+// object shapes the code passes to lookup routines (Siemens): 16-bit count + 8-bit points, 16-bit count + float32
+// points, signed points
+{
+  const b = new Uint8Array(64), dv = new DataView(b.buffer);
+  b.set([6, 0, 0, 1, 2, 3, 4, 5]);
+  dv.setUint16(16, 5, true); [-17, -3, -2, 0.5, 4].forEach((v, i) => dv.setFloat32(18 + 4 * i, v, true));
+  dv.setUint16(40, 4, true); [-400, -100, 200, 600].forEach((v, i) => dv.setInt16(42 + 2 * i, v, true));
+  const sh = ECU.shapes(b, true, 64), a = sh.axisObj(0), f = sh.axisObj(16), g = sh.axisObj(40);
+  ok(a && a.n === 6 && a.cb === 1 && a.at === 2, '16-bit count with 8-bit points');
+  ok(f && f.n === 5 && f.cb === 4 && f.fl && f.at === 18, '16-bit count with float32 points');
+  ok(g && g.n === 4 && g.cb === 2 && g.sg === 's', 'axis that rises only when read signed');
+}
+
 // C167 (ME7): instruction lengths, a listing with a far call, the register walk to the call
 {
   const C167 = require(path.join(__dirname, '..', 'c167.js'));

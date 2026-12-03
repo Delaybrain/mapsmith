@@ -6,6 +6,7 @@
 - An A2L that does not fit the file, as it is or moved (for example a diesel A2L on a petrol ECU), is refused with a message instead of naming thousands of wrong places.
 - A2L, XDF and CSV files in Windows-1252 show their umlauts correctly.
 - Maps found from the code: axes that rise only when read as signed (for example temperatures from -40) are found too and shown signed.
+- Maps found from the code win over pattern-search maps that overlap them in a wrong place, and a bigger map from the code wins over a small one that starts inside it. Siemens curves with a 16-bit count and 8-bit or float32 points are read too. Measured: Siemens MSD / MSV with program code 73-80 % of their maps (was 72 %), all test pairs 61 % (was 60 %) at the same precision.
 - C167 code (Bosch ME7 and other 16-bit ECUs): the code view and the connector's `disassemble` read it, with data addresses through the data page pointers and `extp` / `exts`, calls and callers. A read without addresses gets base 0x800000. Maps are not yet taken from ME7 lookup calls.
 
 ## 1.1.0 (2026-12-03)
