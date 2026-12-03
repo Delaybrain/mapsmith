@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-12-03)
 
 - An A2L of a related software version can be used too: when it does not fit the file as it is, Mapsmith moves it onto the file. Shared axes and maps are placed stretch by stretch where their stored point counts and axes fit, or where a map was found in the file; every moved map says how it was placed. Tested on pairs of related files: from under 1 % to about half of the maps with the right name, about 9 in 10 of the placed names right. On the same software with a shifted layout almost all.
 - A2L, XDF and CSV files in Windows-1252 show their umlauts correctly.

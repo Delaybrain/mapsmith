@@ -1027,7 +1027,7 @@ function winIdx(L) {
   const find = (t) => { let lo = 0, hi = L.n - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (L.t[mid] < t) lo = mid + 1; else hi = mid; } return lo; };
   return [find(S.ov.win[0]), Math.max(find(S.ov.win[0]), find(S.ov.win[1]))];
 }
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 function setEdit(on) {
   S.editOn = !!on;
   $('btnEdit').setAttribute('aria-pressed', String(S.editOn));
