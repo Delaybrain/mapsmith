@@ -996,7 +996,7 @@ async function loadLog(file, bytes) {
   try {
     let L;
     if (/\.fsl$/i.test(file.name)) L = ECU.parseFsl(bytes || new Uint8Array(await file.arrayBuffer()));
-    else L = ECU.parseCsv(bytes ? new TextDecoder().decode(bytes) : await file.text());
+    else L = ECU.parseCsv(bytes ? (() => { try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch (e) { return new TextDecoder('windows-1252').decode(bytes); } })() : await fileText(file));
     L.name = file.name;
     S.logs.push(L); S.ov.li = S.logs.length - 1; S.ov.cur = 0; S.ov.win = null; S.ovMap = {};
     S.panel = 'log';
@@ -4254,14 +4254,28 @@ function openProject(p) {
   scan();
   toast('Project opened: ' + p.changes.length + ' changed bytes applied.' + (p.definition ? ' It used ' + p.definition.kind + ' "' + p.definition.title + '": load it again if needed.' : ''));
 }
+// text files from other tools: UTF-8 when it is valid UTF-8, otherwise Windows-1252 (most A2L, XDF and CSV files)
+async function fileText(file) {
+  if (!file.arrayBuffer) return file.text();
+  const b = new Uint8Array(await file.arrayBuffer());
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { return new TextDecoder('windows-1252').decode(b); }
+}
 async function loadDefinition(file) {
-  const text = await file.text();
+  const text = await fileText(file);
   try {
     let r, kind;
     if (/\.xdf$/i.test(file.name) || /<XDFFORMAT/i.test(text.slice(0, 2000))) { r = ECU.parseXdf(text); kind = 'TunerPro XDF'; }
     else {
       if (!S.A) { alert('Open the ECU file first: A2L addresses are checked against it.'); return; }
-      r = ECU.parseA2l(text, S.A.orig, S.A.img ? { base: S.A.img.base, alias: true } : undefined); kind = 'ASAP2 A2L'; r.title = file.name;
+      toast('Reading the A2L…');
+      await new Promise((ok) => setTimeout(ok, 30));
+      const found = S.maps.filter((m) => /^(inline|delphi|code)$/.test(m.src));
+      r = ECU.a2lOnto(text, S.A.orig, Object.assign({ detected: found }, S.A.img ? { base: S.A.img.base, alias: true } : {})); kind = 'ASAP2 A2L'; r.title = file.name;
+      if (r.moved) {
+        const st = r.moved.stats; kind = 'ASAP2 A2L, moved onto this file';
+        setTimeout(() => toast('This A2L belongs to another software version (' + Math.round(r.fit * 100) + ' % fit as it is). Moved onto this file: ' + st.placed + ' of ' + st.total +
+          ' placed, ' + st.found + ' on maps found here, ' + st.counts + ' by stored counts and axes, ' + (st.axes + st.neighbours) + ' by their axes or neighbours. About 1 name in 10 can be wrong: check with a log.'), 400);
+      }
     }
     if (!r.maps.length) throw new Error('no usable maps found' + (r.skipped.length ? ' (' + r.skipped.length + ' skipped)' : ''));
     const les = r.maps.filter((m) => m.le).length;

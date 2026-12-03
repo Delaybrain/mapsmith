@@ -1422,8 +1422,8 @@
 
   // ASAP2 / A2L -> maps (src 'a2l'). Supports CHARACTERISTIC VALUE/CURVE/MAP with STD_AXIS (inline),
   // COM_AXIS (AXIS_PTS), FIX_AXIS, RECORD_LAYOUT, COMPU_METHOD (IDENTICAL, LINEAR, RAT_FUNC) and BYTE_ORDER.
-  ECU.parseA2l = function (text, buf, opt) {
-    opt = opt || {};
+  // A2L read once into blocks (the slow part); parseA2l places it on a file, also several times (a2lTransfer).
+  ECU.a2lModel = function (text) {
     // tokens: strings, /begin, /end, words; comments removed
     const toks = [];
     const re = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|"((?:[^"\\]|\\.)*)"|(\S+)/g;
@@ -1446,10 +1446,18 @@
     const walk = (b) => { for (const k of b.kids) { (all[k.type] = all[k.type] || []).push(k); walk(k); } };
     walk(top);
     const byName = (type) => { const o = {}; for (const b of all[type] || []) o[b.args[0]] = b; return o; };
-    const layouts = byName('RECORD_LAYOUT'), compu = byName('COMPU_METHOD'), axpts = byName('AXIS_PTS');
     const modc = (all.MOD_COMMON || [])[0];
     let le = false;
     if (modc) { const i = modc.args.indexOf('BYTE_ORDER'); if (i >= 0) le = /LSB_FIRST|MSB_LAST|LITTLE/i.test(modc.args[i + 1]); }   // ASAP2: MSB_LAST = LSB_FIRST = little-endian (TriCore)
+    return { a2l: true, all, layouts: byName('RECORD_LAYOUT'), compu: byName('COMPU_METHOD'), axpts: byName('AXIS_PTS'), le };
+  };
+  // opt: base (file offset = address - base), alias, le, model (from a2lModel), shift(rawAddress) -> extra offset
+  // for that characteristic or null to leave it out (used to move a definition onto a related software version).
+  ECU.parseA2l = function (text, buf, opt) {
+    opt = opt || {};
+    const M = opt.model || ECU.a2lModel(text);
+    const all = M.all, layouts = M.layouts, compu = M.compu, axpts = M.axpts;
+    let le = M.le;
     if (opt.le != null) le = opt.le;
     const SIZE = { UBYTE: 1, SBYTE: 1, UWORD: 2, SWORD: 2, ULONG: 4, SLONG: 4, A_UINT64: 8, A_INT64: 8, FLOAT32_IEEE: 4, FLOAT64_IEEE: 8 };
     const conv = (name) => {
@@ -1480,8 +1488,8 @@
     const maps = [], skipped = [];
     const readN = (addr, dt) => { const sz = SIZE[dt] || 2; return ECU.readAt(buf, addr, Math.min(sz, 4), false, le); };
     // base address: file offset = address - base. Try common bases, keep the one that fits most items in the file.
-    const chars = all.CHARACTERISTIC || [];
-    const addrs = chars.map((c) => parseInt(c.args[3])).filter((x) => isFinite(x));
+    const chars = opt.chars || all.CHARACTERISTIC || [];
+    const addrs = opt.base != null && !opt.alias ? [] : (all.CHARACTERISTIC || []).map((c) => parseInt(c.args[3])).filter((x) => isFinite(x));
     const N = buf ? buf.length : Infinity;
     let base = opt.base;
     if (base != null && opt.alias) {
@@ -1499,7 +1507,10 @@
     for (const c of chars) {
       const [name, longId, type, addrS, layout, , cm] = c.args;
       if (!/^(VALUE|CURVE|MAP)$/.test(type)) continue;
-      const addr = parseInt(addrS) - base;
+      if (opt.only && !opt.only.has(name)) continue;
+      const raw = parseInt(addrS), d = opt.shift ? opt.shift(raw, name) : 0;
+      if (d == null) continue;
+      const addr = raw - base + d;
       if (!(addr >= 0 && addr < N)) { skipped.push(name + ' (address outside the file)'); continue; }
       const lay = layoutOf(layout); if (!lay) { skipped.push(name + ' (no record layout)'); continue; }
       const cv = conv(cm);
@@ -1534,12 +1545,13 @@
         else if (it.item === 'FNC_VALUES') { Z = off; off += sz * nx * ny; }
       }
       // axes stored elsewhere (COM_AXIS) or fixed axes
+      let com = 0; const comMax = [];
       const comAxis = (ad, which) => {
         if (!ad) return;
         const ref = ad.kids.find((k) => k.type === 'AXIS_PTS_REF') || null;
         const refName = ref ? ref.args[0] : (ad.args.indexOf('AXIS_PTS_REF') >= 0 ? ad.args[ad.args.indexOf('AXIS_PTS_REF') + 1] : null);
         if (refName && axpts[refName]) {
-          const ap = axpts[refName], aaddr = parseInt(ap.args[2]) - base, al = layoutOf(ap.args[4]) || [];
+          const ap = axpts[refName], aaddr = parseInt(ap.args[2]) - base + (opt.axisShift ? opt.axisShift(refName, d) : d), al = layoutOf(ap.args[4]) || [];
           let o2 = aaddr, n2 = parseInt(ap.args[7]) || 1, at = null, asz = 2, asg = 'u';
           for (const it of al) {
             const isz = SIZE[it.dt] || 2; if (isz > 1 && o2 % 2) o2++;
@@ -1547,6 +1559,7 @@
             else if (/^AXIS_PTS/.test(it.item)) { at = o2; asz = isz; asg = /^S/.test(it.dt) ? 's' : 'u'; o2 += isz * n2; }
           }
           if (at != null) {
+            com++; comMax.push(parseInt(ap.args[7]) || 0);
             if (which === 'x') { X = at; nx = n2; xcb = asz; xsg = asg; } else { Y = at; ny = n2; ycb = asz; ysg = asg; }
             const ac = conv(ap.args[6]); return ac;
           }
@@ -1557,7 +1570,9 @@
       const cx = axis[0] && (X == null) ? comAxis(axis[0], 'x') : (axis[0] ? conv(axis[0].args[2]) : null);
       const cy = axis[1] && (Y == null) ? comAxis(axis[1], 'y') : (axis[1] ? conv(axis[1].args[2]) : null);
       if (Z == null || !(nx >= 1 && ny >= 1 && nx * ny <= 65536)) { skipped.push(name); continue; }
-      const mm = { src: 'a2l', type: type === 'MAP' ? '2D' : '1D', nx, ny, X, Y, Z, cb: sz, fl: isFloat, xcb, ycb, xfl, xs: xsg, ys: ysg, xv, yv, le,
+      // what can be checked on the file: counts stored with the data, axes stored with the data or elsewhere
+      const chk = { inl: lay.some((x) => /^NO_AXIS_PTS/.test(x.item)), axin: lay.some((x) => /^AXIS_PTS_/.test(x.item)), com, maxX: maxPts(axis[0]), maxY: type === 'MAP' ? maxPts(axis[1]) : 1, comMax, start: addr, end: off };
+      const mm = { src: 'a2l', type: type === 'MAP' ? '2D' : '1D', nx, ny, X, Y, Z, cb: sz, fl: isFloat, xcb, ycb, xfl, xs: xsg, ys: ysg, xv, yv, le, raw, d, chk, kind: type,
         lab: { n: name, d: longId + (cv.nonlin ? ' (non-linear conversion shown as raw)' : ''), u: cv.u, s: cv.s, o: cv.o, sg: /^S/.test(fnc.dt) ? 1 : 0 } };
       if (cx) { mm.lab.xs = cx.s; mm.lab.xo = cx.o; mm.lab.xu = cx.u; }
       if (cy) { mm.lab.ys = cy.s; mm.lab.yo = cy.o; mm.lab.yu = cy.u; }
@@ -1565,12 +1580,225 @@
       if (type === 'MAP' && /COLUMN_DIR/.test(fnc.mode || '')) {
         mm.transposed = true;
         [mm.nx, mm.ny] = [mm.ny, mm.nx]; [mm.X, mm.Y] = [mm.Y, mm.X]; [mm.xcb, mm.ycb] = [mm.ycb, mm.xcb]; [mm.xs, mm.ys] = [mm.ys, mm.xs]; [mm.xv, mm.yv] = [mm.yv, mm.xv];
+        [chk.maxX, chk.maxY] = [chk.maxY, chk.maxX];
         const L = mm.lab; [L.xs, L.ys] = [L.ys, L.xs]; [L.xo, L.yo] = [L.yo, L.xo]; [L.xu, L.yu] = [L.yu, L.xu];
       }
       maps.push(mm);
     }
     maps.forEach((x, i) => { x.idx = 'a' + i; x.id = 'a' + x.Z.toString(16) + '_' + i; x.desc = x.Z; });
     return { maps, skipped, base, le };
+  };
+
+  /* ---------- a definition of a related software version, moved onto this file ---------- */
+  // Does a characteristic placed on this file look right? 0 = no, 1 = nothing to check (fixed axes, single
+  // values), 2 = its axes are in order, 3 = also its stored point counts fit (hard to match by chance).
+  ECU.a2lCheck = function (buf, m) {
+    const N = buf.length, c = m.chk || {};
+    if (!(m.Z >= 0) || m.Z + m.cb * m.nx * m.ny > N) return 0;
+    let level = 1;
+    if (c.inl && m.kind !== 'VALUE') {
+      const okX = m.nx >= 2 && m.nx <= Math.max(c.maxX, 2), okY = m.kind !== 'MAP' || (m.ny >= 2 && m.ny <= Math.max(c.maxY, 2));
+      if (!okX || !okY) return 0;
+    }
+    let axes = 0, pts = 0;
+    for (const w of ['x', 'y']) {
+      const at = w === 'x' ? m.X : m.Y, n = w === 'x' ? m.nx : m.ny, fixed = w === 'x' ? m.xv : m.yv, cb = w === 'x' ? m.xcb : m.ycb;
+      if (at == null || fixed || n < 2) continue;
+      if (at < 0 || at + cb * n > N) return 0;
+      const v = ECU.axisValues(buf, m, w, m.le);
+      if (v.every((x) => x === v[0])) continue;                         // empty axis (all points equal): nothing to check
+      let k = 1; while (k < n && v[k] > v[k - 1]) k++;
+      if (k < Math.max(2, Math.ceil(n / 2))) return 0;                  // rising, at least the first half
+      for (let i = k; i < n; i++) if (v[i] !== v[k - 1]) return 0;     // the rest may repeat the last point
+      if ((w === 'x' ? m.xcb : m.ycb) === 2 && v[k - 1] === (m.xs === 's' ? 32767 : 65535)) return 0;   // erased flash
+      axes++; pts += k;
+    }
+    if (axes) level = 2;
+    if (axes && (c.inl || c.comMax.length) && pts >= 4) level = 3;
+    return level;
+  };
+  // Moves an A2L of a related software version onto this file. Related versions keep most of their calibration
+  // in the same order, shifted by a few bytes here and there. Shifts that line up the definition with the maps
+  // found in this file get votes. Then, in address order, one shift per stretch is chosen (a path search over
+  // the candidate shifts): first for the shared axes (AXIS_PTS, they move on their own), then for the curves and
+  // maps, each checked by its stored point counts and axes. Small local shifts the votes missed are searched
+  // around the shift of their stretch. Characteristics with nothing to check (fixed axes, single values) are
+  // kept only where the checked neighbours on both sides were moved by the same amount.
+  // opt: base, model, detected (maps found in buf: [{Z, start}]), peaks (default 24), near (local search, 128).
+  // Returns { maps, base, le, fit0, peaks: [{d, votes}], stats }.
+  ECU.a2lTransfer = function (text, buf, opt) {
+    opt = opt || {};
+    const M = opt.model || ECU.a2lModel(text), N = buf.length, le = M.le;
+    const base = ECU.parseA2l(null, buf, { model: M, base: opt.base, alias: opt.alias, only: new Set() }).base;
+    const addrOf = (b, i) => parseInt(b.args[i]);
+    const chars = (M.all.CHARACTERISTIC || []).filter((c) => /^(VALUE|CURVE|MAP)$/.test(c.args[2]) && isFinite(addrOf(c, 3))).sort((p, q) => addrOf(p, 3) - addrOf(q, 3));
+    const axes = Object.values(M.axpts || {}).filter((a) => isFinite(addrOf(a, 2))).sort((p, q) => addrOf(p, 2) - addrOf(q, 2));
+    const SIZE = { UBYTE: 1, SBYTE: 1, UWORD: 2, SWORD: 2, ULONG: 4, SLONG: 4, FLOAT32_IEEE: 4 };
+    // a shared axis at a shift: 3 = stored count fits and points rise, 2 = points rise, 1 = nothing to check (all equal), 0 = no
+    const axisLevel = (a, d) => {
+      const L = M.layouts[a.args[4]]; if (!L) return 0;
+      const items = []; for (let i = 1; i < L.args.length; i++) if (/^(NO_AXIS_PTS_[XY]|AXIS_PTS_[XY])$/.test(L.args[i])) items.push({ item: L.args[i], pos: +L.args[i + 1], dt: L.args[i + 2] });
+      items.sort((p, q) => p.pos - q.pos);
+      const max = parseInt(a.args[7]) || 0;
+      let o = addrOf(a, 2) - base + d, n = max, counted = false, at = null, sz = 2, sg = false;
+      for (const it of items) {
+        const isz = SIZE[it.dt] || 2; if (isz > 1 && o % 2) o++;
+        if (o < 0 || o + isz > N) return 0;
+        if (/^NO_AXIS/.test(it.item)) { n = ECU.readAt(buf, o, Math.min(isz, 4), false, le); counted = true; o += isz; } else { at = o; sz = isz; sg = /^S/.test(it.dt); o += isz * n; }
+      }
+      if (at == null || !(n >= 1 && n <= Math.max(max, 1)) || at + sz * n > N) return 0;
+      if (sz > 2 || /FLOAT/.test(a.args[4])) return counted ? 2 : 1;
+      const v = []; for (let k = 0; k < n; k++) v.push(ECU.readAt(buf, at + sz * k, sz, sg, le));
+      if (n < 2 || v.every((x) => x === v[0])) return 1;
+      let k = 1; while (k < n && v[k] > v[k - 1]) k++;
+      if (k < Math.max(2, Math.ceil(n / 2))) return 0;
+      for (let i = k; i < n; i++) if (v[i] !== v[k - 1]) return 0;
+      if (v[k - 1] === (sz === 2 ? (sg ? 32767 : 65535) : sg ? 127 : 255)) return 0;
+      return counted && k >= 3 ? 3 : 2;
+    };
+    // votes: every found map against every curve, map and shared axis of the definition
+    const det = opt.detected || ECU.detectInline(buf, { le }).maps;
+    const anchors = new Set(); det.forEach((m) => { if (m.start != null) anchors.add(m.start); anchors.add(m.Z); });
+    const A = Int32Array.from(anchors), W = opt.window || 0x200000, hist = new Int32Array(2 * W + 1);
+    const vote = (o) => { for (let k = 0; k < A.length; k++) { const d = A[k] - o; if (d >= -W && d <= W) hist[d + W]++; } };
+    for (const c of chars) if (c.args[2] !== 'VALUE') vote(addrOf(c, 3) - base);
+    for (const a of axes) vote(addrOf(a, 2) - base);
+    const top = [];
+    for (let i = 0; i < hist.length; i++) if (hist[i] >= 4) top.push([i - W, hist[i]]);
+    top.sort((p, q) => q[1] - p[1]);
+    const peaks = top.slice(0, opt.peaks || 24).map(([d, votes]) => ({ d, votes }));
+    if (!peaks.some((p) => p.d === 0)) peaks.push({ d: 0, votes: 0 });
+    const SW = opt.switchCost || 3, COST = [1, 0.6, 0.3, 0, -0.3], near = opt.near == null ? 128 : opt.near;
+    // one shift per stretch (Viterbi): a fit costs nothing, a misfit 1, a change of shift SW; on a tie the shift
+    // with more votes wins. Then small local shifts for what does not fit; a shift that fits 3+ is added.
+    const pathOf = (items, levelAt) => {
+      const D = peaks.map((p) => p.d), P = peaks.slice(), n = items.length;
+      const lv = items.map((it) => D.map((d) => levelAt(it, d)));
+      const run = () => {
+        const K = D.length, from = new Int16Array(n * K), vmax = Math.max(1, ...P.map((p) => p.votes)), prior = P.map((p) => 0.05 * (1 - p.votes / vmax));
+        let prev = D.map((d, k) => (n ? COST[lv[0][k]] : 0) + prior[k]);
+        for (let i = 1; i < n; i++) {
+          let best = 0; for (let k = 1; k < K; k++) if (prev[k] < prev[best]) best = k;
+          const cur = new Array(K);
+          for (let k = 0; k < K; k++) {
+            const stay = prev[k], sw = prev[best] + SW;
+            if (stay <= sw) { cur[k] = stay; from[i * K + k] = k; } else { cur[k] = sw; from[i * K + k] = best; }
+            cur[k] += COST[lv[i][k]] + prior[k];
+          }
+          prev = cur;
+        }
+        const p = new Int16Array(n);
+        if (n) { let k = 0; for (let j = 1; j < K; j++) if (prev[j] < prev[k]) k = j; for (let i = n - 1; i >= 0; i--) { p[i] = k; k = from[i * K + k]; } }
+        return p;
+      };
+      let path = run();
+      const found = new Map();
+      for (let i = 0; i < n && near; i++) {
+        if (lv[i][path[i]] >= 2) continue;
+        const d0 = D[path[i]];
+        for (let s = 2; s <= near; s += 2) {
+          let hit = null;
+          for (const d of [d0 + s, d0 - s]) if (!D.includes(d) && levelAt(items[i], d) >= 3) { hit = d; break; }
+          if (hit != null) { found.set(hit, (found.get(hit) || 0) + 1); break; }
+        }
+      }
+      const extra = [...found].filter(([, k]) => k >= 3).sort((p, q) => q[1] - p[1]).slice(0, 16).map(([d]) => d);
+      if (extra.length) {
+        for (const d of extra) { D.push(d); P.push({ d, votes: 0, local: found.get(d) }); }
+        for (let i = 0; i < n; i++) for (const d of extra) lv[i].push(levelAt(items[i], d));
+        path = run();
+      }
+      // evidence: the level depends on the shift (a characteristic that fits everywhere tells nothing about its place)
+      const ev = lv.map((r) => Math.max(...r) !== Math.min(...r));
+      return { d: Array.from(path, (k) => D[k]), lv: Array.from(path, (k, i) => lv[i][k]), ev, extra };
+    };
+    // 1. shared axes
+    const ax = pathOf(axes, axisLevel), axD = new Map();
+    axes.forEach((a, i) => { if (ax.lv[i] >= 2) axD.set(a.args[0], ax.d[i]); });
+    // 2. curves and maps, their shared axes where step 1 put them
+    const place = (c, d) => { const r = ECU.parseA2l(null, buf, { model: M, base, chars: [c], shift: () => d, axisShift: (nm, dd) => (axD.has(nm) ? axD.get(nm) : dd) }); return r.maps[0] || null; };
+    const foundZ = new Set(det.map((m) => m.Z));
+    const level = (c, d) => { const m = place(c, d); if (!m) return 0; const L = ECU.a2lCheck(buf, m); return L >= 2 && foundZ.has(m.Z) ? 4 : L; };
+    // how well the definition fits as it is
+    let chk0 = 0, ok0 = 0;
+    for (let i = 0; i < chars.length; i += Math.max(1, Math.floor(chars.length / 400))) {
+      if (chars[i].args[2] === 'VALUE') continue;
+      const m = ECU.parseA2l(null, buf, { model: M, base, chars: [chars[i]] }).maps[0], L = m ? ECU.a2lCheck(buf, m) : 0;
+      if (L !== 1) { chk0++; if (L >= 2) ok0++; }
+    }
+    const fit0 = chk0 ? ok0 / chk0 : 0;
+    const seq = chars.filter((c) => c.args[2] !== 'VALUE'), n = seq.length, cp = pathOf(seq, level);
+    // characteristics that fit at every shift (values only, axes stored elsewhere): the shift of the nearest one
+    // (by address) whose own check decided its place
+    const evIdx = []; for (let i = 0; i < n; i++) if (cp.ev[i] && cp.lv[i] >= 2) evIdx.push(i);
+    const rawOf = (i) => addrOf(seq[i], 3);
+    for (let i = 0, j = 0; i < n; i++) {
+      if (cp.ev[i] || !evIdx.length) continue;
+      while (j + 1 < evIdx.length && evIdx[j + 1] <= i) j++;
+      const L = evIdx[j], R = evIdx[j + 1] != null ? evIdx[j + 1] : evIdx[j], r = rawOf(i);
+      const k = evIdx[j] > i ? L : (Math.abs(rawOf(R) - r) < Math.abs(r - rawOf(L)) ? R : L);
+      cp.d[i] = cp.d[k]; cp.tie = cp.tie || new Set(); cp.tie.add(i);
+    }
+    // place along the path: checked ones directly, unchecked ones where the checked neighbours on both sides agree
+    const used = new Uint8Array(N), out = [];
+    const span = (m) => [Math.max(0, m.chk.start), Math.min(N, Math.max(m.chk.end, m.Z + m.cb * m.nx * m.ny))];
+    const free = (m) => { const [a, b] = span(m); for (let i = a; i < b; i++) if (used[i]) return false; return true; };
+    const take = (m) => { const [a, b] = span(m); used.fill(1, a, b); out.push(m); };
+    for (let i = 0; i < n; i++) {
+      const L = cp.lv[i]; if (L < 2) continue;
+      const m = place(seq[i], cp.d[i]); m.conf = L === 4 ? 'found map' : cp.tie && cp.tie.has(i) ? 'neighbours' : L >= 3 ? 'counts and axes' : 'axes';
+      if (free(m)) take(m);
+    }
+    let last = -1; const nextS = new Int32Array(n).fill(-1);
+    for (let i = n - 1, k = -1; i >= 0; i--) { nextS[i] = k; if (cp.lv[i] >= 2) k = i; }
+    for (let i = 0; i < n; i++) {
+      if (cp.lv[i] >= 2) { last = i; continue; }
+      if (cp.lv[i] !== 1 || last < 0 || nextS[i] < 0 || cp.d[last] !== cp.d[i] || cp.d[nextS[i]] !== cp.d[i]) continue;
+      const m = place(seq[i], cp.d[i]); m.conf = 'neighbours'; if (free(m)) take(m);
+    }
+    // single values: between two checked characteristics that were moved by the same amount
+    const sorted = out.filter((m) => m.conf !== 'neighbours').sort((p, q) => p.raw - q.raw), rawS = sorted.map((m) => m.raw);
+    for (const c of chars) {
+      if (c.args[2] !== 'VALUE') continue;
+      const r = addrOf(c, 3);
+      let lo = 0, hi = rawS.length - 1, i = -1; while (lo <= hi) { const mid = (lo + hi) >> 1; if (rawS[mid] <= r) { i = mid; lo = mid + 1; } else hi = mid - 1; }
+      const a = sorted[i], b = sorted[i + 1], CLOSE = opt.valueGap || 64;
+      if (!a || !b || a.d !== b.d || r - (a.chk.start - a.d + base) > CLOSE + a.cb * a.nx * a.ny + 16 || (b.raw - r) > CLOSE) continue;
+      const m = place(c, a.d); if (!m || !ECU.a2lCheck(buf, m) || !free(m)) continue;
+      m.conf = 'neighbours'; take(m);
+    }
+    out.sort((p, q) => p.Z - q.Z);
+    out.forEach((x, i) => { x.idx = 'a' + i; x.id = 'a' + x.Z.toString(16) + '_' + i; x.desc = x.Z; });
+    const cnt = (k) => out.filter((m) => m.conf === k).length;
+    const st = { placed: out.length, found: cnt('found map'), counts: cnt('counts and axes'), axes: cnt('axes'), neighbours: cnt('neighbours'), total: chars.length,
+      moved: out.filter((m) => m.d !== 0).length, axesMoved: [...axD.values()].filter((d) => d !== 0).length, axesTotal: axes.length };
+    return { maps: out, base, le, fit0, peaks: peaks.concat(cp.extra.map((d) => ({ d, votes: 0, local: true }))), stats: st };
+  };
+
+  // Share of the curves and maps (those with something to check) that fit this file as they are.
+  ECU.a2lFit = function (buf, maps) {
+    let chk = 0, ok = 0;
+    for (const m of maps) { if (m.kind === 'VALUE' || !m.chk) continue; const L = ECU.a2lCheck(buf, m); if (L !== 1) { chk++; if (L >= 2) ok++; } }
+    return chk ? ok / chk : 0;
+  };
+  // An A2L on this file: as it is when it fits, otherwise moved (a2lTransfer) when that places more.
+  // opt: base, alias, detected (found maps), minFit (0.6). Returns { maps, skipped, fit, moved: transfer result or null }.
+  ECU.a2lOnto = function (text, buf, opt) {
+    opt = opt || {};
+    const model = ECU.a2lModel(text);
+    const r = ECU.parseA2l(null, buf, { model, base: opt.base, alias: opt.alias });
+    const fit = ECU.a2lFit(buf, r.maps);
+    if (fit >= (opt.minFit || 0.6)) return { maps: r.maps, skipped: r.skipped, fit, moved: null, base: r.base, le: r.le };
+    const t = ECU.a2lTransfer(null, buf, { model, base: r.base, detected: opt.detected });
+    // compare curves and maps only: single values cannot be checked as they are
+    const good = r.maps.filter((m) => m.kind !== 'VALUE' && ECU.a2lCheck(buf, m) >= 2).length;
+    if (t.maps.filter((m) => m.kind !== 'VALUE').length <= good) return { maps: r.maps, skipped: r.skipped, fit, moved: null, base: r.base, le: r.le };
+    for (const m of t.maps) {
+      m.lab.d = (m.lab.d ? m.lab.d + ' · ' : '') + 'Moved from a related software version (' + (m.d > 0 ? '+' : '') + m.d + ' bytes, placed by: ' +
+        (m.conf === 'found map' ? 'a map found in this file' : m.conf === 'counts and axes' ? 'its stored point counts and axes' : m.conf === 'axes' ? 'its axes' : 'its neighbours') + '). Check before you rely on the name.';
+      m.lab.moved = m.conf;
+    }
+    return { maps: t.maps, skipped: [], fit, moved: t, base: t.base, le: t.le };
   };
 
   /* ---------- logs ---------- */

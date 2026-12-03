@@ -266,6 +266,27 @@ if (process.argv[2]) {
   ok(!TC.isCode(new Uint8Array(4096)).code, 'empty data is not taken for code');
 }
 
+// an A2L of a related software version, moved onto a file where everything lies 6 bytes later
+{
+  const buf = new Uint8Array(4096).fill(0xff), w = (o, v) => { buf[o] = v >> 8; buf[o + 1] = v & 255; };
+  let a2l = '/begin PROJECT P "" /begin MODULE M ""\n/begin MOD_COMMON "" BYTE_ORDER MSB_FIRST /end MOD_COMMON\n' +
+    '/begin RECORD_LAYOUT CUR NO_AXIS_PTS_X 1 UWORD AXIS_PTS_X 2 UWORD INDEX_INCR DIRECT FNC_VALUES 3 UWORD COLUMN_DIR DIRECT /end RECORD_LAYOUT\n' +
+    '/begin COMPU_METHOD ID "" IDENTICAL "%6.0" "" /end COMPU_METHOD\n';
+  const names = [];
+  for (let k = 0; k < 12; k++) {
+    const n = 4 + (k % 5), at = 0x100 + k * 40, o = at + 6;      // in the definition at `at`, in the file 6 bytes later
+    w(o, n); for (let i = 0; i < n; i++) { w(o + 2 + 2 * i, 100 * (i + 1) + k); w(o + 2 + 2 * n + 2 * i, 7 * i + k); }
+    names.push('Curve_' + k);
+    a2l += '/begin CHARACTERISTIC Curve_' + k + ' "test curve" CURVE 0x' + at.toString(16) + ' CUR 0 ID 0 65535\n' +
+      '/begin AXIS_DESCR STD_AXIS NO_INPUT_QUANTITY ID 8 0 65535 /end AXIS_DESCR /end CHARACTERISTIC\n';
+  }
+  a2l += '/end MODULE /end PROJECT\n';
+  const asIs = ECU.parseA2l(a2l, buf, { base: 0 }), moved = ECU.a2lOnto(a2l, buf, { base: 0, detected: [] });
+  ok(ECU.a2lFit(buf, asIs.maps) < 0.2, 'the definition does not fit as it is');
+  ok(moved.moved && moved.maps.length === 12 && moved.maps.every((m) => m.d === 6 && m.Z === 0x100 + names.indexOf(m.lab.n) * 40 + 6 + 2 + 2 * m.nx),
+    'moved onto the file: all 12 curves 6 bytes later, with their names');
+}
+
 // fault codes: text and the emission rule (shown and restored, never switched off)
 ok(ECU.dtcText(0x0404) === 'P0404' && ECU.dtcText(0xC105) === 'U0105' && ECU.dtcText(0x9864) === 'B1864' && ECU.dtcText(0) === '', 'fault code text P/C/B/U');
 ok(ECU.dtcEmission(0x0404) && ECU.dtcEmission(0x1000) && ECU.dtcEmission(0x2002) && ECU.dtcEmission(0x0420), 'EGR, readiness, particulate filter and catalyst codes count as emission-related');

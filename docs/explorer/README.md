@@ -9,7 +9,7 @@ A map viewer and editor that runs in the browser. Your file is read by the page 
 ## Opening files
 
 - **ECU files:** full reads (`.bin`, `.ori`), Intel HEX and Motorola S-record (`.hex`, `.s19`, `.s37`, `.mot`, `.srec`, also renamed ones like `.h389`). HEX and S-record files are opened as one image from their lowest address; map addresses are shown as the ECU sees them, and the file is saved again in its own format (name it `.bin` for the plain image). TriCore files with blocks in the non-cached address range are put together.
-- **Definitions:** ASAP2 `.a2l` (CHARACTERISTIC VALUE / CURVE / MAP, STD / COM / FIX axes, record layouts, conversions, byte order) and TunerPro `.xdf`. Export XDF to use the detection in TunerPro.
+- **Definitions:** ASAP2 `.a2l` (also of a related software version: when it does not fit as it is, it is moved onto the file, each map checked by its stored point counts and axes; moved names are guesses) (CHARACTERISTIC VALUE / CURVE / MAP, STD / COM / FIX axes, record layouts, conversions, byte order) and TunerPro `.xdf`. Export XDF to use the detection in TunerPro.
 - **Logs:** FORScan `.fsl` and CSV (FORScan, VCDS and others).
 
 ## Finding maps without a definition

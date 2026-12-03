@@ -216,11 +216,12 @@ tool('open_ecu_file', 'Open an ECU flash file from disk as file A (the file you 
     let r;
     if (a.definition) {
       const dp = path.resolve(String(a.definition)), text = fs.readFileSync(dp, 'latin1');
-      const d = /\.xdf$/i.test(dp) || /<XDFFORMAT/i.test(text.slice(0, 2000)) ? ECU.parseXdf(text) : ECU.parseA2l(text, buf, img ? { base: img.base, alias: true } : undefined);
+      const isXdf = /\.xdf$/i.test(dp) || /<XDFFORMAT/i.test(text.slice(0, 2000));
+      const d = isXdf ? ECU.parseXdf(text) : ECU.a2lOnto(text, buf, Object.assign({ detected: scan(buf, 'auto', img ? img.base : undefined).maps.filter((m) => /^(inline|delphi|code)$/.test(m.src)) }, img ? { base: img.base, alias: true } : {}));
       const inFile = d.maps.filter((m) => m.Z + ECU.span(m) <= buf.length);
       if (!inFile.length) throw new Error('No map of ' + path.basename(dp) + ' lies inside ' + S.A.name + (d.skipped && d.skipped.length ? ' (' + d.skipped.length + ' skipped)' : '') + '.');
       inFile.forEach((m, i) => { m.idx = i + 1; });
-      r = { maps: inFile, info: [{ kind: (/\.xdf$/i.test(dp) ? 'XDF ' : 'A2L ') + path.basename(dp), count: inFile.length }], le: inFile.filter((m) => m.le).length * 2 > inFile.length };
+      r = { maps: inFile, info: [{ kind: (isXdf ? 'XDF ' : 'A2L ') + path.basename(dp) + (d.moved ? ' (another software version: moved onto this file, ' + Math.round(d.fit * 100) + ' % fit as it was; ' + d.moved.stats.found + ' placed on maps found here, ' + d.moved.stats.counts + ' by stored counts and axes, ' + (d.moved.stats.axes + d.moved.stats.neighbours) + ' by axes or neighbours; names are guesses, about 1 in 10 can be wrong)' : ''), count: inFile.length }], le: inFile.filter((m) => m.le).length * 2 > inFile.length };
     } else r = scan(buf, a.detection, img ? img.base : undefined);
     S.maps = r.maps; S.info = r.info; S.le = r.le; S.tc = r.tc || null; S.tcRefs = null; S.ppcBase = r.ppcBase || 0;
     if (a.definition) { S.lab = new Map(); S.packUsed = null; } else applyLabels();
