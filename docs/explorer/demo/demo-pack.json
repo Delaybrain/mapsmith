@@ -1,0 +1,133 @@
+{
+ "name": "Mapsmith demo ECU (made-up data)",
+ "match": {
+  "ascii": [
+   "MAPSMITH-DEMO-1.0"
+  ]
+ },
+ "note": "Demo pack for the made-up demo file. Nothing here comes from a real ECU.",
+ "labels": {
+  "0xc002": {
+   "n": "Driver wish: fuel quantity from pedal and rpm",
+   "nx": 12,
+   "ny": 16,
+   "u": "mg",
+   "s": 100,
+   "d": "How much fuel the driver asks for. X engine speed, Y pedal.",
+   "xu": "pedal position (%)",
+   "yu": "engine speed (rpm)",
+   "xs": 100
+  },
+  "0xc1c4": {
+   "n": "Smoke limiter: maximum fuel over air mass",
+   "nx": 10,
+   "ny": 12,
+   "u": "mg",
+   "s": 100,
+   "d": "Fuel limit from the measured air mass, keeps the exhaust clean.",
+   "xu": "air mass per stroke (mg)",
+   "yu": "engine speed (rpm)",
+   "xs": 10
+  },
+  "0xc2e8": {
+   "n": "Fuel quantity limit over rpm",
+   "nx": 16,
+   "ny": 1,
+   "u": "mg",
+   "s": 100,
+   "d": "Full-load limit. Sets the shape of the torque curve.",
+   "xu": "engine speed (rpm)"
+  },
+  "0xc32e": {
+   "n": "Boost pressure target",
+   "nx": 12,
+   "ny": 16,
+   "u": "hPa",
+   "s": 1,
+   "d": "Wanted absolute boost pressure.",
+   "xu": "fuel quantity (mg)",
+   "yu": "engine speed (rpm)",
+   "xs": 100
+  },
+  "0xc4ee": {
+   "n": "Boost pressure limit over atmospheric pressure",
+   "nx": 8,
+   "ny": 1,
+   "u": "hPa",
+   "s": 1,
+   "d": "Protects the turbo at altitude.",
+   "xu": "atmospheric pressure (hPa)"
+  },
+  "0xc516": {
+   "n": "Turbo duty cycle, pilot control",
+   "nx": 12,
+   "ny": 16,
+   "u": "%",
+   "s": 100,
+   "d": "Starting point for the boost control.",
+   "xu": "fuel quantity (mg)",
+   "yu": "engine speed (rpm)",
+   "xs": 100
+  },
+  "0xc6d6": {
+   "n": "Rail pressure target",
+   "nx": 12,
+   "ny": 16,
+   "u": "bar",
+   "s": 10,
+   "d": "Wanted fuel rail pressure.",
+   "xu": "fuel quantity (mg)",
+   "yu": "engine speed (rpm)",
+   "xs": 100
+  },
+  "0xc894": {
+   "n": "Start of main injection",
+   "nx": 12,
+   "ny": 16,
+   "u": "° before TDC",
+   "s": 100,
+   "d": "Crank angle of the main injection.",
+   "xu": "fuel quantity (mg)",
+   "yu": "engine speed (rpm)",
+   "xs": 100
+  },
+  "0xca56": {
+   "n": "Pilot injection quantity",
+   "nx": 10,
+   "ny": 12,
+   "u": "mg",
+   "s": 100,
+   "d": "Small injection before the main one, for a quiet engine.",
+   "xu": "fuel quantity (mg)",
+   "yu": "engine speed (rpm)",
+   "xs": 100
+  },
+  "0xcb78": {
+   "n": "Idle speed target over coolant temperature",
+   "nx": 10,
+   "ny": 1,
+   "u": "rpm",
+   "s": 1,
+   "d": "Higher idle speed while cold.",
+   "xu": "coolant temperature (K x 10)"
+  },
+  "0xcba6": {
+   "n": "Glow time after start over coolant temperature",
+   "nx": 10,
+   "ny": 1,
+   "u": "s",
+   "s": 10,
+   "d": "How long the glow plugs stay on after the start.",
+   "xu": "coolant temperature (K x 10)"
+  },
+  "0xcbd4": {
+   "n": "Warm-up fuel correction",
+   "nx": 10,
+   "ny": 1,
+   "u": "factor",
+   "s": 1000,
+   "d": "Extra fuel while the engine is cold.",
+   "xu": "coolant temperature (K x 10)"
+  }
+ }
+}

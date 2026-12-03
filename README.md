@@ -1,9 +1,27 @@
-# Mapsmith
+<p align="center"><img src="docs/explorer/icon.svg" width="84" height="84" alt=""></p>
 
-Find, read, compare and edit the calibration maps in an engine ECU file, and check them against your drive logs.
-Mapsmith runs in the browser. Your files are read by the page itself and are never uploaded.
+<h1 align="center">Mapsmith</h1>
 
-**Open it:** https://delaybrain.github.io/mapsmith/explorer/ (works offline once loaded; or download this repository and open `docs/explorer/index.html`).
+<p align="center">
+Find, read, compare and edit the calibration maps in an engine ECU file, and check them against your drive logs.<br>
+Runs in your browser. Your files are read by the page itself and never uploaded.
+</p>
+
+<p align="center">
+<a href="https://delaybrain.github.io/mapsmith/explorer/"><b>Open Mapsmith</b></a> ·
+<a href="https://delaybrain.github.io/mapsmith/explorer/?demo"><b>Try the demo</b></a> ·
+<a href="docs/method.md">Tuning with logs</a> ·
+<a href="docs/explorer/README.md">Full feature list</a>
+</p>
+
+<p align="center">
+<img alt="Licence: GPL-3.0" src="https://img.shields.io/badge/licence-GPL--3.0-1F5FD1">
+<img alt="Version 1.0.0" src="https://img.shields.io/badge/version-1.0.0-1F5FD1">
+<img alt="Works offline" src="https://img.shields.io/badge/works-offline-2E7D32">
+<img alt="No install, no account" src="https://img.shields.io/badge/no%20install-no%20account-2E7D32">
+</p>
+
+![A boost pressure map with the samples of a drive log on it](docs/img/log-on-map.png)
 
 ## What it does
 
@@ -20,7 +38,22 @@ Mapsmith runs in the browser. Your files are read by the page itself and are nev
 - **Compares** two files or many versions of one ECU, and keeps your changes as recipes that can be applied to another software version.
 - **Connector for Claude** ([docs/explorer/mcp](docs/explorer/mcp/)): the same tools for Claude Desktop or Claude Code.
 
+| Compare two files cell by cell | Every map that differs, at a glance |
+|---|---|
+| ![File A against file B in percent, dark theme](docs/img/compare.png) | ![List of the maps that differ between two files](docs/img/changes.png) |
+
 Map names from detection and label packs are best guesses. The log tells you whether a table is really active.
+
+## Get started
+
+1. **[Open Mapsmith](https://delaybrain.github.io/mapsmith/explorer/)** and drop your ECU file on the page. Or click **Try the demo** first.
+2. Optional: drop a second file (it becomes **B**, for comparing) and a drive log.
+3. Pick a map on the left. Press **E** to edit, then **Save & export** writes a new file. Your original stays untouched.
+
+Offline: the page keeps working without internet once it has been opened, and it can be installed as an app.
+Or download this repository and open `docs/explorer/index.html`.
+
+The demo file is made up by [tools/make_demo.js](tools/make_demo.js). It does not come from a real car or ECU.
 
 ## The method: tuning with logs
 

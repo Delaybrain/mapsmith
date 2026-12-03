@@ -4,6 +4,8 @@
 *.org
 *.fsl
 *.mcpb
+# except the made-up demo files (tools/make_demo.js)
+!docs/explorer/demo/*.bin
 docs/explorer/mcp/dist/
 __pycache__/
 .mapsmith-build

@@ -786,6 +786,7 @@ input.swatch::-moz-color-swatch { border: 0; opacity: 0; }
           <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
             <button class="btn" type="button" id="btnStartProject"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>Open saved project</button>
             <button class="btn" type="button" id="btnStartDef"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"></path><circle cx="7.5" cy="8.5" r="1.2"></circle></svg>Load names or definition</button>
+            <button class="btn btn--ghost" type="button" id="btnStartDemo" title="A made-up ECU file, a tuned version of it and a drive log, so you can try everything"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l12-7z"></path></svg>Try the demo</button>
             <span class="muted small">.json project · TunerPro .xdf · ASAP2 .a2l · label pack</span>
           </div>
         </div>
@@ -5116,6 +5117,7 @@ $('saveFix').onchange = () => {
 };
 $('btnStartProject').onclick = () => $('filePack').click();
 $('btnStartDef').onclick = () => $('filePack').click();
+$('btnStartDemo').onclick = () => loadDemo();
 // close any open menu when clicking elsewhere
 document.addEventListener('click', (e) => { document.querySelectorAll('details.menu[open]').forEach((d) => { if (!d.contains(e.target)) d.open = false; }); });
 document.addEventListener('keydown', (e) => {
@@ -5257,11 +5259,25 @@ window.addEventListener('resize', () => { if (S.tab === 'file') drawFile(); });
 $('dPreview').onclick = previewDefine;
 $('dAdd').onclick = addDefine;
 
+// The demo: a made-up ECU file, tuned (A) and stock (B), a drive log and a label pack with names, all from demo/.
+const asFile = (name, bytes) => ({ name, text: async () => new TextDecoder().decode(bytes) });
+async function loadDemo() {
+  const get = async (f) => { const r = await fetch('demo/' + f); if (!r.ok) throw new Error(f + ': ' + r.status); return new Uint8Array(await r.arrayBuffer()); };
+  try {
+    const [pk, a, b, lg] = await Promise.all(['demo-pack.json', 'demo-stock.bin', 'demo-tuned.bin', 'demo-log.csv'].map(get));
+    if (!S.packs.some((x) => x.name === 'Mapsmith demo ECU (made-up data)')) await loadPack(asFile('demo-pack.json', pk));
+    await loadA({ name: 'demo-tuned.bin' }, b);   // A = the file you work on, B = stock for comparison
+    await loadB({ name: 'demo-stock.bin' }, a);
+    await loadLog({ name: 'demo-log.csv' }, lg);
+  } catch (e) { alert('Could not load the demo: ' + e.message); }
+}
 // Optional: ?a=<url>&b=<url> loads files from the same site (handy for testing and demos).
+// ?demo opens the demo; ?pack=<url> loads a label pack first.
 (async () => {
   const p = new URLSearchParams(location.search);
   const th = p.get('theme'); if (th === 'dark' || th === 'light') applyTheme(th);
-  for (const [k, fn] of [['a', loadA], ['b', loadB], ['log', loadLog]]) {
+  if (p.get('demo') != null) await loadDemo();
+  for (const [k, fn] of [['pack', (f, b) => loadPack(asFile(f.name, b))], ['a', loadA], ['b', loadB], ['log', loadLog]]) {
     const u = p.get(k);
     if (!u) continue;
     try {

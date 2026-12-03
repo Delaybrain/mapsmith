@@ -4,40 +4,77 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mapsmith</title>
-<meta name="description" content="Find, read, compare and edit ECU calibration maps in the browser, and check them against drive logs. Open source.">
+<meta name="description" content="Find, read, compare and edit ECU calibration maps in the browser, and check them against drive logs. Open source, works offline, files never leave your computer.">
+<meta property="og:title" content="Mapsmith">
+<meta property="og:description" content="Find, read, compare and edit ECU calibration maps in the browser, and check them against drive logs.">
+<meta property="og:image" content="https://delaybrain.github.io/mapsmith/img/social.png">
+<link rel="icon" href="explorer/icon.svg" type="image/svg+xml">
 <style>
-  :root { --bg: #F4F6F9; --card: #FFFFFF; --text: #1A1F2B; --muted: #5A6475; --accent: #1F5FD1; --border: #DDE2EA; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #11151C; --card: #181E27; --text: #E6EAF0; --muted: #9AA4B5; --accent: #6EA0FF; --border: #2A3240; } }
+  :root { --bg: #F4F6F9; --card: #FFFFFF; --text: #1A1F2B; --muted: #5A6475; --accent: #1F5FD1; --accent-ink: #FFFFFF; --border: #DDE2EA; --shadow: 0 10px 30px rgba(20, 30, 50, .12); }
+  @media (prefers-color-scheme: dark) { :root { --bg: #11151C; --card: #181E27; --text: #E6EAF0; --muted: #9AA4B5; --accent: #6EA0FF; --accent-ink: #0B1220; --border: #2A3240; --shadow: 0 10px 30px rgba(0, 0, 0, .45); } }
+  * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 760px; margin: 0 auto; padding: 48px 16px; }
-  h1 { font-size: 36px; margin: 0 0 8px; }
-  p.lead { color: var(--muted); font-size: 18px; margin: 0 0 28px; }
-  a.btn { display: inline-block; background: var(--accent); color: #fff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600; }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px; margin-top: 28px; }
-  .card h2 { font-size: 18px; margin: 0 0 8px; }
-  ul { padding-left: 20px; margin: 8px 0; }
+  main { max-width: 1040px; margin: 0 auto; padding: 48px 16px 32px; }
+  .hero { display: grid; grid-template-columns: 1fr; gap: 28px; align-items: center; }
+  @media (min-width: 900px) { .hero { grid-template-columns: 5fr 7fr; } }
+  .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+  .brand img { width: 52px; height: 52px; }
+  h1 { font-size: 40px; line-height: 1.1; margin: 0; letter-spacing: -0.01em; }
+  p.lead { color: var(--muted); font-size: 18px; margin: 0 0 24px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  a.btn { display: inline-flex; align-items: center; height: 44px; padding: 0 20px; border-radius: 8px; font-weight: 600; text-decoration: none; }
+  a.btn--primary { background: var(--accent); color: var(--accent-ink); }
+  a.btn--ghost { border: 1px solid var(--border); color: var(--text); background: var(--card); }
+  .note { color: var(--muted); font-size: 14px; margin-top: 14px; }
+  .shot { width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--border); box-shadow: var(--shadow); display: block; }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 16px; margin-top: 48px; }
+  @media (min-width: 720px) { .grid { grid-template-columns: repeat(3, 1fr); } }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 22px; }
+  .card h2 { font-size: 17px; margin: 0 0 6px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  .pair { display: grid; grid-template-columns: 1fr; gap: 16px; margin-top: 40px; }
+  @media (min-width: 720px) { .pair { grid-template-columns: 1fr 1fr; } }
+  figure { margin: 0; }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 8px; }
+  .wide { margin-top: 40px; }
+  ul { padding-left: 20px; margin: 8px 0 0; color: var(--muted); font-size: 15px; }
   a { color: var(--accent); }
-  footer { color: var(--muted); font-size: 14px; margin-top: 36px; }
+  footer { color: var(--muted); font-size: 14px; margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--border); }
 </style>
 </head>
 <body>
 <main>
-  <h1>Mapsmith</h1>
-  <p class="lead">Find, read, compare and edit the calibration maps in an engine ECU file, and check them against your drive logs. Runs in your browser; your files are never uploaded.</p>
-  <a class="btn" href="explorer/">Open Mapsmith</a>
-  <div class="card">
-    <h2>What it reads</h2>
-    <ul>
-      <li>Full reads (.bin, .ori) and Intel HEX / S-record files</li>
-      <li>ASAP2 (.a2l) and TunerPro (.xdf) definitions</li>
-      <li>Drive logs (FORScan .fsl, CSV)</li>
-    </ul>
-  </div>
-  <div class="card">
-    <h2>Tuning with logs</h2>
-    <p>Change one thing, log it, read the log, then decide the next step. The method, templates and a prompt for an AI assistant: <a href="https://github.com/Delaybrain/mapsmith/blob/main/docs/method.md">method</a>, <a href="https://github.com/Delaybrain/mapsmith/blob/main/docs/agent-prompt.md">agent prompt</a>.</p>
-  </div>
-  <footer>Open source under the GPL-3.0 · <a href="https://github.com/Delaybrain/mapsmith">source on GitHub</a> · No warranty. Keep your original file, and keep emission systems working.</footer>
+  <section class="hero">
+    <div>
+      <div class="brand"><img src="explorer/icon.svg" alt=""><h1>Mapsmith</h1></div>
+      <p class="lead">Find, read, compare and edit the calibration maps in an engine ECU file, and check them against your drive logs. Runs in your browser; your files are never uploaded.</p>
+      <div class="actions">
+        <a class="btn btn--primary" href="explorer/">Open Mapsmith</a>
+        <a class="btn btn--ghost" href="explorer/?demo">Try the demo</a>
+      </div>
+      <p class="note">No install, no account. Works offline once opened. Open source under the GPL-3.0.</p>
+    </div>
+    <img class="shot" src="img/log-on-map.png" width="800" height="500" alt="A boost pressure map with the samples of a drive log on it">
+  </section>
+
+  <section class="grid">
+    <div class="card"><h2>Finds the maps</h2><p>Without a definition: map directories, axes in front of the data, maps read from the program code (PowerPC, TriCore), tables without axes.</p></div>
+    <div class="card"><h2>Logs on the map</h2><p>See where the engine really ran, which limiter was active, and full-throttle pulls with an estimated power curve.</p></div>
+    <div class="card"><h2>Edits safely</h2><p>View only until you press E. Undo, copies edited together, a check before saving, and always a new file.</p></div>
+  </section>
+
+  <section class="pair">
+    <figure><img class="shot" src="img/compare.png" width="800" height="500" alt="File A against file B in percent"><figcaption>Compare two files cell by cell, in values or percent.</figcaption></figure>
+    <figure><img class="shot" src="img/changes.png" width="800" height="500" alt="List of the maps that differ between two files"><figcaption>Every map that differs, with size and direction of the change.</figcaption></figure>
+  </section>
+
+  <section class="grid">
+    <div class="card"><h2>Reads</h2><ul><li>Full reads (.bin, .ori), Intel HEX, S-record</li><li>ASAP2 (.a2l), TunerPro (.xdf)</li><li>Drive logs (FORScan .fsl, CSV)</li></ul></div>
+    <div class="card"><h2>Tuning with logs</h2><p>Change one thing, log it, read the log, then decide the next step. The <a href="https://github.com/Delaybrain/mapsmith/blob/main/docs/method.md">method</a>, templates and an <a href="https://github.com/Delaybrain/mapsmith/blob/main/docs/agent-prompt.md">AI prompt</a>.</p></div>
+    <div class="card"><h2>Works with Claude</h2><p>A <a href="https://github.com/Delaybrain/mapsmith/tree/main/docs/explorer/mcp">connector</a> gives Claude Desktop and Claude Code the same tools.</p></div>
+  </section>
+
+  <footer>Open source under the GPL-3.0 · <a href="https://github.com/Delaybrain/mapsmith">source on GitHub</a> · The demo file is made up. No warranty. Keep your original file, and keep emission systems working.</footer>
 </main>
 </body>
 </html>

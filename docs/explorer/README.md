@@ -2,6 +2,8 @@
 
 **Open it:** https://delaybrain.github.io/mapsmith/explorer/
 
+**Try it:** https://delaybrain.github.io/mapsmith/explorer/?demo opens a made-up ECU file (tuned as A, stock as B), a drive log and names for it. The demo files are in [demo/](demo/) and are built by [tools/make_demo.js](../../tools/make_demo.js).
+
 A map viewer and editor that runs in the browser. Your file is read by the page itself and is not uploaded anywhere. It also works offline: download this folder and open `index.html`, or install it as an app from the page.
 
 ## Opening files
