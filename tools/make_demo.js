@@ -172,4 +172,10 @@ for (let k = 0; k <= 900; k++) {
   rows.push([f1(t), f0(rpm + (rnd() - 0.5) * 8), f1(kmh), f1(pedal), f1(q + (rnd() - 0.5) * 0.3), f0(boost + (rnd() - 0.5) * 12), f0(bt), f0(rail + (rnd() - 0.5) * 6), f1(ct)].join(';'));
 }
 fs.writeFileSync(path.join(OUT, 'demo-log.csv'), rows.join('\n') + '\n');
+
+// the same four files as one script: a page opened as a file (no server) may not fetch files, but it may load a script
+const b64 = (f) => fs.readFileSync(path.join(OUT, f)).toString('base64');
+const all = {}; for (const f of ['demo-pack.json', 'demo-stock.bin', 'demo-tuned.bin', 'demo-log.csv']) all[f] = b64(f);
+fs.writeFileSync(path.join(OUT, 'demo-data.js'), '// Demo files for a page opened without a server, built by tools/make_demo.js (made-up data).\n' +
+  'window.MAPSMITH_DEMO = ' + JSON.stringify(all) + ';\n');
 console.log('maps', objs.length, '| detected', det.maps.length, '| named', named, '| end of calibration', ECU.hex(at));
