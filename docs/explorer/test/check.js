@@ -300,6 +300,18 @@ if (process.argv[2]) {
   ok(g && g.n === 4 && g.cb === 2 && g.sg === 's', 'axis that rises only when read signed');
 }
 
+// PowerPC VLE (MG1): lengths, address building, a call with the counts as numbers
+{
+  const VLE = require(path.join(__dirname, '..', 'vle.js'));
+  // se_li r5,6 | se_li r6,6 | e_lis r7,0x969 | e_add16i r7,r7,-31372 | e_bl +8 | se_blr
+  const code = new Uint8Array([0x48, 0x65, 0x48, 0x66, 0x70, 0xe1, 0xe1, 0x69, 0x1c, 0xe7, 0x85, 0x74, 0x78, 0x00, 0x00, 0x09, 0x00, 0x04]);
+  const L = VLE.listing(code, 0, code.length, 0x9000000, {});
+  ok(L.map((l) => l.len).join() === '2,2,4,4,4,2' && L[4].mn === 'e_bl' && L[4].target === 0x9000014 && L[5].kind === 'ret', 'VLE: lengths, e_bl target, se_blr');
+  ok(L[2].mn === 'e_lis' && L[3].ea === 0x9688574, 'VLE: e_lis + e_add16i build an address');
+  const w = VLE.walk(code, { base: 0x9000000, sda: {} });
+  ok(w.calls.length === 1 && w.calls[0].r[2] === 6 && w.calls[0].r[3] === 6 && w.calls[0].r[4] === 0x9688574, 'VLE: r5 / r6 counts and r7 address known at the call');
+}
+
 // C167 (ME7): instruction lengths, a listing with a far call, the register walk to the call
 {
   const C167 = require(path.join(__dirname, '..', 'c167.js'));

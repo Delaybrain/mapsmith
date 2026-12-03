@@ -32,7 +32,7 @@ Runs in your browser. Your files are read by the page itself and never uploaded.
   - maps the program hands to its lookup routines, read from the code (PowerPC and TriCore), including pointer tables behind run-time base registers,
   - tables without axes (pattern search), split where the code says a new object starts,
   - Ford EEC-V petrol functions.
-- **Reads the program code** (PowerPC, TriCore and C167): follow jumps and calls, see which code uses a map and which input it is looked up with, name functions.
+- **Reads the program code** (PowerPC incl. VLE, TriCore and C167): follow jumps and calls, see which code uses a map and which input it is looked up with, name functions.
 - **Puts logs on the maps**: where the engine really ran, which limiter was active, full-throttle pulls with an estimated power curve.
 - **Edits safely**: view-only by default, undo / redo, copies of a map edited together, a check before saving (large changes, axes that stop rising, values above a limit in the code), a new file every time.
 - **Compares** two files or many versions of one ECU, and keeps your changes as recipes that can be applied to another software version.

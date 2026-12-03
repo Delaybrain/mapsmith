@@ -920,6 +920,7 @@ input.swatch::-moz-color-swatch { border: 0; opacity: 0; }
 <script src="ppc.js"></script>
 <script src="tricore.js"></script>
 <script src="c167.js"></script>
+<script src="vle.js"></script>
 <!-- your own label packs (not part of the repository): labels/local.js, loaded when it is there -->
 <script src="labels/local.js" onerror="this.remove()"></script>
 <script>
@@ -1613,8 +1614,16 @@ function scan() {
   if (!S.tc && window.C167 && S.le && !S.calOnly) {
     try { if (C167.isCode(buf).code) { S.c167 = { dpps: C167.dpps(buf) }; if (!S.base && !S.A.img) { S.base = 0x800000; $('optBase').value = ECU.hex(S.base); S.autoBase = true; } } } catch (e) { console.warn('C167 code', e); }
   }
+  // PowerPC VLE (Bosch MG1, NXP MPC57xx): maps passed to the lookup routines, also with the point counts as numbers
+  S.vle = null;
+  if (!S.tc && window.VLE && !S.le && (S.det === 'auto' || S.det === 'inline' || S.det === 'both') && !maps.some((m) => m.src === 'delphi')) {
+    try {
+      const c = VLE.codeMaps(buf, maps, { base: S.A.img ? S.A.img.base : S.base || 0 });
+      if (c) { S.vle = { sda: c.sda }; codeStarts = c.starts; if (c.maps.length) { maps = maps.concat(c.maps); info.push(c.info); } }
+    } catch (e) { console.warn('VLE code maps', e); }
+  }
   // Bosch PowerPC (ME9, MED9, EDC16 ...): maps passed to the lookup routines; MED9 reads without addresses get base 0x400000
-  if (!S.tc && window.PPC && PPC.codeMaps && !S.le && (S.det === 'auto' || S.det === 'inline' || S.det === 'both') && !maps.some((m) => m.src === 'delphi')) {
+  if (!S.tc && !S.vle && window.PPC && PPC.codeMaps && !S.le && (S.det === 'auto' || S.det === 'inline' || S.det === 'both') && !maps.some((m) => m.src === 'delphi')) {
     try {
       const c = PPC.codeMaps(buf, maps, { base: S.A.img ? S.A.img.base : S.base || undefined });
       if (c) {
@@ -1673,7 +1682,7 @@ function scan() {
 // single values the program reads from the calibration area (16 bit), with what the code does with them.
 // They become 1 x 1 entries in the list, so they can be viewed, compared, named and edited like maps.
 function findValues() {
-  if (S.le || !S.A || !window.PPC || S.calOnly) return [];
+  if (S.le || !S.A || !window.PPC || S.calOnly || S.vle) return [];   // VLE code: values from it not read yet
   const buf = S.A.orig, refs = codeRefs(), W = (o) => PPC.word(buf, o);
   const cal = csList().find((c) => /calib/i.test(c.name));
   let lo, hi;
@@ -3020,10 +3029,13 @@ function mapAt(o) {
 const isTc = () => !!(S.tc && S.le && window.TC);
 const tcA = (a) => (isTc() ? TC.cached(a) : a);          // TriCore: 0xA... is the non-cached view of 0x8...
 const isC167 = () => !!(S.c167 && S.le && !S.tc && window.C167);
-const varLen = () => isTc() || isC167();   // instructions of 2 and 4 bytes: the listing starts at a function start
+const isVle = () => !!(S.vle && !S.le && window.VLE);
+const varLen = () => isTc() || isC167() || isVle();   // instructions of 2 and 4 bytes: the listing starts at a function start
 const noCodeNow = () => (S.le && !isTc() && !isC167()) || !!S.calOnly;
 function codeInfo() {
-  if (!S.code || S.code.buf !== S.A.orig || S.code.base !== S.base) S.code = isC167()
+  if (!S.code || S.code.buf !== S.A.orig || S.code.base !== S.base) S.code = isVle()
+    ? { buf: S.A.orig, base: S.base, vle: true, sdaV: S.vle.sda, sda: [], refs: null, br: null }
+    : isC167()
     ? { buf: S.A.orig, base: S.base, c167: true, dpps: S.c167.dpps, sda: [], refs: null, br: null }
     : isTc()
     ? { buf: S.A.orig, base: S.base, tc: true, globals: S.tc.globals || TC.globals(S.A.orig, S.base), sda: [], refs: null, br: null }
@@ -3034,6 +3046,7 @@ function codeInfo() {
 function cvListing(buf, from, to) {
   const c = codeInfo();
   if (c.c167) return C167.listing(buf, from, to, S.base, { dpps: c.dpps }).map((l) => Object.assign(l, { word: l.raw }));
+  if (c.vle) return VLE.listing(buf, from, to, S.base, { sda: c.sdaV });
   if (!c.tc) return PPC.listing(buf, from, to, S.base, { sda: c.sda });
   return TC.listing(buf, from, to, S.base, { globals: c.globals }).map((l) => Object.assign(l, {
     word: l.raw, ea: l.ea != null ? TC.cached(l.ea) : null, target: l.target != null ? TC.cached(l.target) : null,
@@ -3042,6 +3055,7 @@ function cvListing(buf, from, to) {
 // one instruction for the side panel: {mn, ops, raw}
 function cvIns(a) {
   if (isC167()) { const i = C167.dis(S.A.work, a - S.base, a); return { mn: i.mn, ops: i.text, raw: i.mn + (i.text ? ' ' + i.text : ''), kind: i.kind, target: i.target }; }
+  if (isVle()) { const i = VLE.decode(S.A.work, a - S.base, a); return { mn: i.mn, ops: i.ops, raw: i.mn + (i.ops ? ' ' + i.ops : ''), kind: i.kind, target: i.target }; }
   if (!isTc()) return PPC.nice(PPC.word(S.A.work, a - S.base), a);
   const i = TC.decode(S.A.work, a - S.base, a); return { mn: i.mn, ops: i.ops, raw: i.mn + (i.ops ? ' ' + i.ops : ''), kind: i.kind, target: i.target };
 }
@@ -3081,6 +3095,7 @@ const inputText = (a) => { const i = inputName(a); return i.n ? i.n + (i.how ===
 function codeRefs() {
   const c = codeInfo();
   if (!c.refs && c.c167) c.refs = C167.refs(S.A.orig, { base: S.base, dpps: c.dpps });
+  if (!c.refs && c.vle) c.refs = VLE.walk(S.A.orig, { base: S.base, sda: c.sdaV }).refs.map((r) => ({ pc: r.pc, ea: r.ea, op: r.ld ? 'load' : r.st ? 'store' : 'addr' }));
   if (!c.refs) c.refs = c.tc ? TC.refs(S.A.orig, { base: S.base, globals: c.globals }).map((r) => Object.assign(r, { ea: TC.cached(r.ea) })) : PPC.refs(S.A.orig, { base: S.base, sda: c.sda });
   return c.refs;
 }
@@ -3088,6 +3103,14 @@ function codeRefs() {
 function codeBranches() {
   const c = codeInfo(); if (c.br) return c.br;
   const b = S.A.orig, m = new Map();
+  if (c.vle) {
+    for (let o = 0; o + 2 <= b.length;) {
+      const i = VLE.decode(b, o, o + S.base);
+      if (i.target != null) { if (!m.has(i.target)) m.set(i.target, []); m.get(i.target).push({ pc: o + S.base, call: i.kind === 'call' }); }
+      o += i.len;
+    }
+    return (c.br = m);
+  }
   if (c.c167) {
     for (let o = 0; o + 2 <= b.length;) {
       const i = C167.dis(b, o, o + S.base);
@@ -3155,6 +3178,13 @@ function addrName(ea) {
 // start of the function that holds a: an address that is called, or the one after the previous blr
 function fnStart(a) {
   const b = S.A.orig;
+  if (isVle()) {   // VLE: an address that is called, or the one after se_blr
+    for (let o = (a - S.base) & ~1, k = 0; k < 8192 && o >= 0; k++, o -= 2) {
+      if (callersOf(o + S.base).length) return o + S.base;
+      if (o >= 2 && b[o - 2] === 0x00 && b[o - 1] === 0x04) return o + S.base;
+    }
+    return a;
+  }
   if (isC167()) {   // C167: an address that is called, or the one after ret / rets
     for (let o = (a - S.base) & ~1, k = 0; k < 8192 && o >= 0; k++, o -= 2) {
       if (callersOf(o + S.base).length) return o + S.base;
@@ -3178,11 +3208,12 @@ function fnStart(a) {
 function fnEnd(a) {
   const b = S.A.orig;
   if (isC167()) { for (let o = a - S.base, k = 0; k < 8192 && o + 2 <= b.length; k++) { const i = C167.dis(b, o, o + S.base); if (i.kind === 'ret') return o + S.base; o += i.len; } return a; }
+  if (isVle()) { for (let o = a - S.base, k = 0; k < 8192 && o + 2 <= b.length; k++) { const i = VLE.decode(b, o, o + S.base); if (i.kind === 'ret') return o + S.base; o += i.len; } return a; }
   if (isTc()) { for (let o = a - S.base, k = 0; k < 8192 && o + 2 <= b.length; k++) { const i = TC.decode(b, o, o + S.base); if (i.kind === 'ret') return o + S.base; o += i.len; } return a; }
   for (let o = a - S.base, k = 0; k < 4096 && o + 4 <= b.length; k++, o += 4) if (PPC.word(b, o) === 0x4E800020) return o + S.base; return a; }
 function cvStartAt() {   // a sensible first address: where the program sets r2 (its start-up code), else the start
   if (isTc()) { const f = (S.tc.fns || [])[0]; return f ? TC.cached(f.fn) : S.base; }
-  if (isC167()) { let best = null, n = 0; const end = S.base + S.A.orig.length; codeBranches().forEach((l, t) => { if (t < S.base || t >= end) return; const k = l.filter((x) => x.call).length; if (k > n) { n = k; best = t; } }); return best != null ? best : S.base; }
+  if (isC167() || isVle()) { let best = null, n = 0; const end = S.base + S.A.orig.length; codeBranches().forEach((l, t) => { if (t < S.base || t >= end) return; const k = l.filter((x) => x.call).length; if (k > n) { n = k; best = t; } }); return best != null ? best : S.base; }
   const r2 = codeInfo().sda.filter((x) => x.reg === 2);
   return r2.length ? r2[r2.length - 1].pc : S.base;
 }
@@ -3229,7 +3260,7 @@ const CV_LINES = 160, CV_MAX = 2400;
 function renderCode(scroll) {
   const out = $('cvOut'); if (!out || !S.A) return;
   const noCode = noCodeNow();
-  if ($('cvArch')) $('cvArch').textContent = isTc() ? 'TriCore' : isC167() ? 'C167' : 'PowerPC';
+  if ($('cvArch')) $('cvArch').textContent = isTc() ? 'TriCore' : isC167() ? 'C167' : isVle() ? 'PowerPC VLE' : 'PowerPC';
   $('cvLe').hidden = !noCode; if (noCode) { $('cvLe').innerHTML = noCodeHtml(); bindNoCode($('cvLe')); } $('cvBody').hidden = noCode; $('cvAddr').disabled = noCode;
   $('codeCard').classList.toggle('is-nocode', noCode);
   if (noCode) { $('cvBack').disabled = $('cvFwd').disabled = true; $('cvNote').hidden = true; return; }

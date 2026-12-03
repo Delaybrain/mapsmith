@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- PowerPC VLE code (Bosch MG1 on NXP MPC57xx): the code view, the connector's `disassemble` and maps from the lookup calls, including routines that get the point counts as numbers (r5 / r6), the axes (r7 / r8) and the values (r9). Measured on 16 MG1 pairs: 2D maps 22 -> 49 %, curves 25 -> 58 %, precision 85 -> 92 %.
+
 ## 1.2.0 (2026-12-03)
 
 - An A2L of a related software version can be used too: when it does not fit the file as it is, Mapsmith moves it onto the file. Shared axes and maps are placed stretch by stretch where their stored point counts and axes fit, or where a map was found in the file; every moved map says how it was placed. Tested on pairs of related files: from under 1 % to about half of the maps with the right name, about 9 in 10 of the placed names right. On the same software with a shifted layout almost all.
