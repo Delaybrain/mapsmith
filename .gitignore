@@ -1,0 +1,13 @@
+# ECU files, logs and builds never go into the repository
+*.bin
+*.ori
+*.org
+*.fsl
+*.mcpb
+docs/explorer/mcp/dist/
+__pycache__/
+.mapsmith-build
+
+# your own label packs stay with you (labels/local.js is loaded when it is there)
+docs/explorer/labels/*
+!docs/explorer/labels/README.md

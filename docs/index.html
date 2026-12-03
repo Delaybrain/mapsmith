@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mapsmith</title>
+<meta name="description" content="Find, read, compare and edit ECU calibration maps in the browser, and check them against drive logs. Open source.">
+<style>
+  :root { --bg: #F4F6F9; --card: #FFFFFF; --text: #1A1F2B; --muted: #5A6475; --accent: #1F5FD1; --border: #DDE2EA; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #11151C; --card: #181E27; --text: #E6EAF0; --muted: #9AA4B5; --accent: #6EA0FF; --border: #2A3240; } }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 16px; }
+  h1 { font-size: 36px; margin: 0 0 8px; }
+  p.lead { color: var(--muted); font-size: 18px; margin: 0 0 28px; }
+  a.btn { display: inline-block; background: var(--accent); color: #fff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px; margin-top: 28px; }
+  .card h2 { font-size: 18px; margin: 0 0 8px; }
+  ul { padding-left: 20px; margin: 8px 0; }
+  a { color: var(--accent); }
+  footer { color: var(--muted); font-size: 14px; margin-top: 36px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mapsmith</h1>
+  <p class="lead">Find, read, compare and edit the calibration maps in an engine ECU file, and check them against your drive logs. Runs in your browser; your files are never uploaded.</p>
+  <a class="btn" href="explorer/">Open Mapsmith</a>
+  <div class="card">
+    <h2>What it reads</h2>
+    <ul>
+      <li>Full reads (.bin, .ori) and Intel HEX / S-record files</li>
+      <li>ASAP2 (.a2l) and TunerPro (.xdf) definitions</li>
+      <li>Drive logs (FORScan .fsl, CSV)</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h2>Tuning with logs</h2>
+    <p>Change one thing, log it, read the log, then decide the next step. The method, templates and a prompt for an AI assistant: <a href="https://github.com/Delaybrain/mapsmith/blob/main/docs/method.md">method</a>, <a href="https://github.com/Delaybrain/mapsmith/blob/main/docs/agent-prompt.md">agent prompt</a>.</p>
+  </div>
+  <footer>Open source under the GPL-3.0 · <a href="https://github.com/Delaybrain/mapsmith">source on GitHub</a> · No warranty. Keep your original file, and keep emission systems working.</footer>
+</main>
+</body>
+</html>

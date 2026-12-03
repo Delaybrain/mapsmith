@@ -1,0 +1,270 @@
+// Self-test for core.js.  Run:  node docs/explorer/test/check.js [file.bin descriptors.json]
+//  - without arguments: synthetic tests (inline detector, copies, scaling)
+//  - with a Delphi file and the output of tools/descriptors.py: the browser parser must find
+//    exactly the same maps, axes and values as the Python tool.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const ECU = require(path.join(__dirname, '..', 'core.js'));
+
+let fails = 0;
+const ok = (cond, msg) => { console.log((cond ? '  ok   ' : '  FAIL ') + msg); if (!cond) fails++; };
+
+// deterministic noise
+let seed = 12345;
+const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+
+function putWords(buf, o, words, le) { words.forEach((w, i) => ECU.write16(buf, o + 2 * i, w, le)); return o + 2 * words.length; }
+const ramp = (a, step, n) => Array.from({ length: n }, (_, i) => a + i * step);
+const smooth = (nx, ny) => { const z = []; for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) z.push(1000 + 40 * i + 25 * j); return z; };
+
+console.log('Inline detector, synthetic file');
+for (const le of [true, false]) {
+  const buf = new Uint8Array(65536);
+  for (let i = 0; i < buf.length; i++) buf[i] = Math.floor(rnd() * 256);
+  const planted = [];
+  let o = 0x1000;
+  // layout A
+  planted.push({ Z: 0x1000 + 2 + 16 + 2 + 12, nx: 8, ny: 6 });
+  o = putWords(buf, o, [8, ...ramp(800, 500, 8), 6, ...ramp(0, 100, 6), ...smooth(8, 6)], le);
+  // layout B
+  o = 0x3000;
+  planted.push({ Z: 0x3000 + 4 + 20 + 16, nx: 10, ny: 8 });
+  putWords(buf, o, [10, 8, ...ramp(1000, 250, 10), ...ramp(10, 10, 8), ...smooth(10, 8)], le);
+  // 1D
+  o = 0x5000;
+  planted.push({ Z: 0x5000 + 2 + 12, nx: 6, ny: 1 });
+  putWords(buf, o, [6, ...ramp(0, 1000, 6), 100, 180, 250, 300, 330, 340], le);
+  const { maps } = ECU.detectInline(buf, { le });
+  for (const p of planted) ok(maps.some((m) => m.Z === p.Z && m.nx === p.nx && m.ny === p.ny), (le ? 'LE' : 'BE') + ' finds planted ' + p.nx + 'x' + p.ny + ' at ' + ECU.hex(p.Z));
+  const extra = maps.filter((m) => !planted.some((p) => p.Z === m.Z));
+  ok(extra.length <= 3, (le ? 'LE' : 'BE') + ' false candidates in 64 KB of noise: ' + extra.length + ' (max 3)');
+}
+
+console.log('Scaling');
+ok(ECU.toRaw(270, 12.8) === 3456, '270 Nm -> raw 3456');
+ok(ECU.scaled(3456, 12.8) === 270, 'raw 3456 -> 270 Nm');
+ok(ECU.toRaw(-5, 1, 0, false) === 0 && ECU.toRaw(70000, 1) === 65535, 'raw values are clamped');
+
+console.log('Checksums');
+{
+  // 64 bytes: words 0..13 summed, stored at 0x38, copy at an unaligned address 0x3E
+  const b = new Uint8Array(68);
+  for (let i = 0; i < 56; i++) b[i] = (i * 37 + 11) & 255;
+  b.set([0xff, 0xff, 0xff, 0xff], 0x10);                       // carries must wrap at 32 bits
+  const list = [{ type: 'sum32be', name: 'test', from: '0x0', to: '0x34', at: '0x38', copies: ['0x3E'] }];
+  let want = 0; for (let a = 0; a <= 0x34; a += 4) want = (want + ((b[a] << 24 | b[a + 1] << 16 | b[a + 2] << 8 | b[a + 3]) >>> 0)) >>> 0;
+  ok(ECU.sum32be(b, 0, 0x34) === want, 'sum32be adds big-endian words, end word included, modulo 2^32');
+  ok(!ECU.checksumState(b, list)[0].ok, 'wrong stored value is reported');
+  const r = ECU.fixChecksums(b, list)[0];
+  const at = (a) => (b[a] << 24 | b[a + 1] << 16 | b[a + 2] << 8 | b[a + 3]) >>> 0;
+  ok(r.fixed && at(0x38) === want && at(0x3E) === want, 'value and unaligned copy written');
+  ok(ECU.checksumState(b, list)[0].ok && !ECU.fixChecksums(b, list)[0].fixed, 'after fixing it fits and a second run changes nothing');
+  ok(ECU.checksumState(b, [{ type: 'sum32be', from: '0x0', to: '0x40', at: '0x44' }])[0].error, 'ranges outside the file are refused');
+  b[0] ^= 1; const before = b.slice(0x38, 0x3c).join();
+  const co = ECU.fixChecksums(b, [Object.assign({ checkOnly: 1 }, list[0])])[0];
+  ok(!co.ok && !co.fixed && b.slice(0x38, 0x3c).join() === before, 'checkOnly entries are reported but never written');
+}
+
+console.log('Logs');
+{
+  const C = ECU.parseCsv('Time;RPM;Boost\n s;rpm;kPa\n0,0;800;101,3\n0,1;850;102,0\n0,2;900;103,5\n');
+  ok(C.n === 3 && C.chans.length === 2 && C.chans[0].name === 'RPM' && C.chans[0].unit === 'rpm' && C.chans[1].vals[2] === 103.5, 'CSV with unit row and decimal commas');
+  const V = ECU.parseCsv('x,Group A:,1\n,TIME,Engine Speed,Coolant\n,Stamp,RPM,C\n,0.10,820,85\n,0.30,840,85\n');
+  ok(V.n === 2 && V.chans[0].name === 'Engine Speed' && V.chans[0].unit === 'RPM' && Math.abs(V.t[1] - 0.2) < 1e-9, 'VCDS-style CSV with group and unit rows');
+  ok(ECU.axisPos([1000, 2000, 3000], 2500) === 1.5 && ECU.axisPos([1000, 2000], 500) === 0 && ECU.axisPos([1000, 2000], 9000) === 1, 'position on an axis, clamped');
+  ok(ECU.interpAt([0, 10, 20, 30], 2, 2, 0.5, 0.5) === 15, 'bilinear interpolation');
+}
+
+console.log('Definitions (XDF, A2L) with 8, 16, 32-bit and float values');
+{
+  const buf = new Uint8Array(4096), dv = new DataView(buf.buffer);
+  [500, 1000, 2000, 3000].forEach((v, i) => dv.setUint16(0x100 + 2 * i, v, false));          // X axis 16-bit BE
+  [1.5, 2.25, -3.75, 100.125].forEach((v, i) => dv.setFloat32(0x200 + 4 * i, v, false));    // float curve
+  [70000, 80000, 90000, 100000].forEach((v, i) => dv.setUint32(0x300 + 4 * i, v, false));  // 32-bit curve
+  const xdf = '<XDFFORMAT version="1.60"><XDFHEADER><BASEOFFSET offset="0" subtract="0" /><DEFAULTS lsbfirst="0" /></XDFHEADER>' +
+    '<XDFTABLE uniqueid="0x1"><title>Float curve</title><XDFAXIS id="x" uniqueid="0x0"><EMBEDDEDDATA mmedtypeflags="0x00" mmedaddress="0x100" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="4" /><indexcount>4</indexcount><MATH equation="X"><VAR id="X" /></MATH></XDFAXIS>' +
+    '<XDFAXIS id="y" uniqueid="0x0"><indexcount>1</indexcount><LABEL index="0" value="0" /></XDFAXIS>' +
+    '<XDFAXIS id="z"><EMBEDDEDDATA mmedtypeflags="0x10000" mmedaddress="0x200" mmedelementsizebits="32" mmedrowcount="1" mmedcolcount="4" /><MATH equation="X*2"><VAR id="X" /></MATH></XDFAXIS></XDFTABLE>' +
+    '<XDFTABLE uniqueid="0x2"><title>Long curve</title><XDFAXIS id="x" uniqueid="0x0"><indexcount>4</indexcount><LABEL index="0" value="1" /><LABEL index="1" value="2" /><LABEL index="2" value="3" /><LABEL index="3" value="4" /></XDFAXIS>' +
+    '<XDFAXIS id="z"><EMBEDDEDDATA mmedtypeflags="0x00" mmedaddress="0x300" mmedelementsizebits="32" mmedrowcount="1" mmedcolcount="4" /><MATH equation="X/10"><VAR id="X" /></MATH></XDFAXIS></XDFTABLE></XDFFORMAT>';
+  const r = ECU.parseXdf(xdf);
+  const f = r.maps.find((m) => m.lab.n === 'Float curve'), l = r.maps.find((m) => m.lab.n === 'Long curve');
+  ok(f && f.fl && JSON.stringify(ECU.values(buf, f, false, false)) === JSON.stringify([1.5, 2.25, -3.75, 100.125]) && f.lab.s === 0.5, 'XDF float32 table with equation X*2');
+  ok(l && JSON.stringify(ECU.values(buf, l, false, false)) === '[70000,80000,90000,100000]' && JSON.stringify(ECU.axisValues(buf, l, 'x', false)) === '[1,2,3,4]', 'XDF 32-bit table with label axis');
+  const a2l = '/begin MOD_COMMON "" BYTE_ORDER MSB_FIRST /end MOD_COMMON /begin RECORD_LAYOUT RF FNC_VALUES 1 FLOAT32_IEEE ROW_DIR DIRECT /end RECORD_LAYOUT ' +
+    '/begin AXIS_PTS AXP "" 0x80000100 NO_INPUT RA 0 NO_COMPU_METHOD 4 0 4000 /end AXIS_PTS /begin RECORD_LAYOUT RA AXIS_PTS_X 1 UWORD INDEX_INCR DIRECT /end RECORD_LAYOUT ' +
+    '/begin CHARACTERISTIC FC "float curve" CURVE 0x80000200 RF 0 NO_COMPU_METHOD -10 200 /begin AXIS_DESCR COM_AXIS NO_INPUT NO_COMPU_METHOD 4 0 4000 AXIS_PTS_REF AXP /end AXIS_DESCR /end CHARACTERISTIC';
+  const a = ECU.parseA2l(a2l, buf);
+  const c = a.maps[0];
+  ok(c && c.fl && JSON.stringify(ECU.values(buf, c, false, a.le)) === JSON.stringify([1.5, 2.25, -3.75, 100.125]) && JSON.stringify(ECU.axisValues(buf, c, 'x', a.le)) === '[500,1000,2000,3000]', 'A2L FLOAT32 curve with shared axis');
+  const w = new Uint8Array(8); ECU.writeAt(w, 0, 4, 12.5, true, true); ok(ECU.readAt(w, 0, 4, false, true, true) === 12.5, 'float write and read back');
+}
+
+console.log('Copy search');
+{
+  const buf = new Uint8Array(4096);
+  const m = { idx: 0, nx: 6, ny: 4, Z: 0x100, X: 0x80, Y: 0x90 };
+  const z = smooth(6, 4);
+  putWords(buf, m.Z, z);
+  putWords(buf, 0x800, z);                       // whole copy
+  putWords(buf, 0xA00 + 12, z.slice(6, 18));     // rows 1-2 as a block
+  const { copies } = ECU.findCopies(buf, m, [m], []);
+  ok(copies.some((c) => c.at === 0x800 && c.from === 0 && c.to === 23 && c.mirror), 'whole copy found and suggested');
+  ok(copies.some((c) => c.at === 0xA0C && c.from === 6 && c.to === 17 && c.mirror), 'row block 1-2 found and suggested');
+}
+
+// ---- PowerPC helpers: address building, small-data base (r2), branch targets
+{
+  const PPC = require(path.join(__dirname, '..', 'ppc.js'));
+  const code = [
+    0x3C400006, 0x3842FD64,             // 0x00 lis r2,0x6 ; addi r2,r2,-668  -> r2 = 0x5FD64
+    0x3C600006, 0x38638830,             // 0x08 lis r3,0x6 ; addi r3,r3,-30672 -> 0x58830
+    0xA8830000,                         // 0x10 lha r4,0(r3)
+    0x3862FFFC,                         // 0x14 addi r3,r2,-4 -> 0x5FD60 via r2
+    0x4BFFFFE9,                         // 0x18 bl 0x0
+    0x3C400001,                         // 0x1C lis r2,0x1 (not followed by addi r2: no base)
+  ];
+  const buf = Buffer.alloc(code.length * 4);
+  code.forEach((w, i) => buf.writeUInt32BE(w >>> 0, 4 * i));
+  const sda = PPC.sdaBases(buf);
+  ok(sda.length === 1 && sda[0].reg === 2 && sda[0].val === 0x5FD64, 'r2 base found from lis + addi');
+  const L = PPC.listing(buf, 0, buf.length, 0, { sda });
+  ok(L[3].ea === 0x58830 && !L[3].via, 'lis + addi builds the address');
+  ok(L[1].ea === 0x5FD64 && !L[1].via, 'the r2 set-up itself is not read through r2');
+  ok(L[5].ea === 0x5FD60 && L[5].via === 'r2', 'r2-relative addi gets its address');
+  ok(L[6].target === 0 && L[6].call, 'bl target and call flag');
+  const refs = PPC.refs(buf, { sda });
+  ok(refs.some((r) => r.pc === 0x14 && r.ea === 0x5FD60 && r.via === 'r2') && refs.some((r) => r.pc === 0xC && r.ea === 0x58830), 'reference search finds both kinds');
+}
+
+if (process.argv[2]) {
+  const bin = process.argv[2], ref = process.argv[3];
+  console.log('Delphi directory vs Python reference: ' + path.basename(bin));
+  const buf = new Uint8Array(fs.readFileSync(bin));
+  const { maps, info } = ECU.detectDelphi(buf, {});
+  ok(!!info, 'directory found: ' + (info ? info.count + ' maps from ' + ECU.hex(info.from) : 'none'));
+  if (ref) {
+    const desc = JSON.parse(fs.readFileSync(ref, 'utf8'));
+    ok(maps.length === desc.length, 'same number of maps as Python: ' + maps.length + ' / ' + desc.length);
+    let bad = 0;
+    desc.forEach((d, i) => {
+      const m = maps[i];
+      const same = m && m.desc === d.desc && m.nx === d.nx && m.ny === d.ny && m.Z === d.Z &&
+        JSON.stringify(ECU.values(buf, m, false)) === JSON.stringify(d.z) &&
+        JSON.stringify(ECU.axisValues(buf, m, 'x').map((v) => v & 0xffff)) === JSON.stringify(d.xv);
+      if (!same) bad++;
+    });
+    ok(bad === 0, 'addresses, sizes, X axes and values identical (' + bad + ' differences)');
+  }
+  const avoid = maps.map((m) => [m.Z, 2 * m.nx * m.ny]);
+  const inl = ECU.detectInline(buf, { avoid });
+  console.log('  info inline candidates outside the directory maps: ' + inl.maps.length + ' (this ECU has none, so these are false)');
+}
+
+// map lookups: three calls pass a directory entry (r2-relative) in r3 and RAM inputs (r13-relative) in r4 / r5
+{
+  const PPC = require(path.join(__dirname, '..', 'ppc.js'));
+  const code = [], put = (w) => code.push(w >>> 0);
+  const addi = (rt, ra, d) => (14 << 26) | (rt << 21) | (ra << 16) | (d & 0xffff), lha = (rt, ra, d) => (42 << 26) | (rt << 21) | (ra << 16) | (d & 0xffff);
+  for (let i = 0; i < 64; i++) put(0x60000000);                          // nop, the lookup function sits at 0x100 (word 64)
+  put(0x4e800020);                                                       // blr
+  [[0x10, 0x20, 0x22], [0x20, 0x20, 0x24], [0x30, 0x26, 0x22]].forEach(([e, x, y]) => {
+    put(0x60000000); put(addi(3, 2, e)); put(lha(4, 13, x)); put(lha(5, 13, y));
+    const pc = code.length * 4; put((18 << 26) | ((0x100 - pc) & 0x3fffffc) | 1);
+  });
+  const buf = new Uint8Array(code.length * 4); code.forEach((w, i) => { buf[4 * i] = w >>> 24; buf[4 * i + 1] = (w >>> 16) & 255; buf[4 * i + 2] = (w >>> 8) & 255; buf[4 * i + 3] = w & 255; });
+  const sda = [{ pc: 0, reg: 2, val: 0x5000 }, { pc: 0, reg: 13, val: 0x400000 }];
+  const r = PPC.lookupCalls(buf, { base: 0, sda, isEntry: (a) => a === 0x5010 || a === 0x5020 || a === 0x5030 });
+  ok(r.fns.length === 1 && r.fns[0].fn === 0x100 && r.calls.length === 3, 'lookup function found from its calls');
+  ok(r.calls[0].entry === 0x5010 && r.calls[0].x.k === 'ram' && r.calls[0].x.a === 0x400020 && r.calls[2].y.a === 0x400022, 'entry and RAM inputs of each call');
+}
+
+// signed axes and values (Ford Delphi loads everything with lha / cmpw)
+{
+  const w16 = (arr) => { const b = new Uint8Array(arr.length * 2); arr.forEach((v, i) => { const u = v & 0xffff; b[2 * i] = u >> 8; b[2 * i + 1] = u & 0xff; }); return b; };
+  ok(ECU.axisKind(ECU.reader(w16([-200, -70, -30, -10, 10, 20]), false), 0, 6) === 's', 'axis -200 … 20 is read signed, not 65336 … with filler');
+  ok(ECU.axisKind(ECU.reader(w16([800, 1000, 1500, 2000, 65535, 65535]), false), 0, 6) === 'u', 'rising axis with 0xFFFF filler stays unsigned');
+  ok(ECU.looksSigned([65496, 0, 0, 0, 127, 127]) && ECU.looksSigned([65000, 65400]), 'values just below 65536 look signed');
+  ok(!ECU.looksSigned([0, 100, 65535]) && !ECU.looksSigned([1000, 40000, 65000]), '65535 alone or a middle value keeps a map unsigned');
+  ok(ECU.writeMax({ src: 'delphi' }, 2) === 32767 && ECU.writeMax({ src: 'inline' }, 2) === null && ECU.writeMax({ src: 'delphi' }, 4) === null, 'Delphi 16-bit cells are capped at raw 32767 when written');
+}
+
+// flash images as text: Intel HEX and Motorola S-record (self-made data)
+{
+  const enc = (t) => new Uint8Array(Array.from(t, (c) => c.charCodeAt(0)));
+  // Intel HEX: 4 bytes at 0x80000010 (extended linear address 0x8000), then 2 bytes at 0x80000100
+  const line = (bs) => ':' + bs.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join('') + ((0x100 - (bs.reduce((s, b) => s + b, 0) & 0xff)) & 0xff).toString(16).toUpperCase().padStart(2, '0');
+  const hexText = [line([2, 0, 0, 4, 0x80, 0x00]), line([4, 0, 0x10, 0, 0x11, 0x22, 0x33, 0x44]), line([2, 0x01, 0x00, 0, 0xAB, 0xCD]), ':00000001FF', ''].join('\r\n');
+  const img = ECU.parseImage(enc(hexText));
+  ok(img && img.fmt === 'ihex' && img.base === 0x80000000 && img.buf.length === 0x102 && img.buf[0x10] === 0x11 && img.buf[0x13] === 0x44 && img.buf[0x101] === 0xCD && img.buf[0x20] === 0xff && img.bad === 0, 'Intel HEX: extended address, gap filled with 0xFF');
+  ok(JSON.stringify(img.segs) === JSON.stringify([[0x80000010, 4], [0x80000100, 2]]), 'Intel HEX: address blocks kept');
+  const back = ECU.parseImage(ECU.writeImage(img, img.buf));
+  ok(back.base === img.base && back.buf.every((v, i) => v === img.buf[i]) && JSON.stringify(back.segs) === JSON.stringify(img.segs), 'Intel HEX written back reads the same');
+  const sr = ECU.parseImage(ECU.writeImage(img, img.buf, 'srec'));
+  ok(sr.fmt === 'srec' && sr.base === img.base && sr.buf.every((v, i) => v === img.buf[i]), 'the same image as S-record (S3) reads the same');
+  // S-record with S1 (16-bit addresses) and a header
+  const s1 = (a, bs) => { const all = [bs.length + 3, a >> 8, a & 0xff].concat(bs); return 'S1' + all.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join('') + (0xff - (all.reduce((s, b) => s + b, 0) & 0xff)).toString(16).toUpperCase().padStart(2, '0'); };
+  const srec = ECU.parseImage(enc(['S00600004844521B', s1(0x2000, [1, 2, 3, 4]), s1(0x2004, [5, 6]), 'S9030000FC', ''].join('\n')));
+  ok(srec && srec.fmt === 'srec' && srec.base === 0 && srec.buf[0x2000] === 1 && srec.buf[0x2005] === 6 && srec.segs.length === 1 && srec.head === 'HDR', 'S-record S1 with header, contiguous lines become one block');
+  const broken = ECU.parseImage(enc(hexText.replace(line([2, 0x01, 0x00, 0, 0xAB, 0xCD]), line([2, 0x01, 0x00, 0, 0xAB, 0xCD]).slice(0, -2) + '00')));
+  ok(broken.bad === 1, 'a line with a wrong checksum is counted');
+  ok(ECU.parseImage(new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 2, 3])) === null && ECU.parseImage(enc('Scope of this text\n')) === null, 'binaries and plain text are no image');
+  const placed = ECU.imageAt(img, 0x80000000, 0x200);
+  ok(placed.length === 0x200 && placed[0x10] === 0x11 && placed[0x150] === 0xff, 'image placed at the addresses of another file');
+  // A2L with BYTE_ORDER MSB_LAST (= little-endian, as in TriCore A2L files)
+  const le = new Uint8Array(64); le[0] = 0x34; le[1] = 0x12;
+  const a2l = '/begin MOD_COMMON "" BYTE_ORDER MSB_LAST /end MOD_COMMON /begin RECORD_LAYOUT RW FNC_VALUES 1 UWORD ROW_DIR DIRECT /end RECORD_LAYOUT ' +
+    '/begin CHARACTERISTIC V "value" VALUE 0x80000000 RW 0 NO_COMPU_METHOD 0 65535 /end CHARACTERISTIC';
+  const r = ECU.parseA2l(a2l, le, { base: 0x80000000 });
+  ok(r.le === true && ECU.values(le, r.maps[0], false, r.le)[0] === 0x1234, 'A2L BYTE_ORDER MSB_LAST is read little-endian');
+}
+
+// label packs on foreign files: only maps of the pack's kind, and never on a handful of shape hits
+{
+  const buf = new Uint8Array(256), put = (o, a) => a.forEach((v, i) => { buf[o + 2 * i] = v >> 8; buf[o + 2 * i + 1] = v & 255; });
+  put(0x10, [100, 200, 300, 400]); put(0x20, [1, 2, 3, 4]);
+  const m = { id: 'i1', idx: 0, src: 'inline', type: '1D', nx: 4, ny: 1, X: 0x10, Y: null, Z: 0x20, desc: 0x0E };
+  const pack = { src: 'delphi', labels: { '0x999': { n: 'Some map', nx: 4, ny: 1, x: [100, 200, 300, 400] } } };
+  ok(ECU.applyPack(buf, [m], pack, false, false, 0.6).matched.size === 0, 'a Delphi pack does not name Bosch-style maps');
+  delete pack.src;
+  ok(ECU.applyPack(buf, [m], pack, false, false, 0.6).matched.size === 0, 'one map alike by shape is not enough to take a name');
+}
+
+// a table found by pattern over two group maps is split where the code says the second one starts
+{
+  const buf = new Uint8Array(256);
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { buf[0x40 + j * 4 + i] = 10 + 3 * i + 5 * j; buf[0x50 + j * 4 + i] = 90 - 4 * i - 2 * j; }
+  const block = { src: 'block', type: '2D', nx: 8, ny: 4, Z: 0x40, start: 0x40, end: 0x60, cb: 1, id: 'b40' };
+  const out = ECU.splitBlocks(buf, [block], [0x40, 0x50, 0x60], false);
+  ok(out.length === 2 && out[0].Z === 0x40 && out[1].Z === 0x50 && out[0].nx * out[0].ny === 16 && out[1].nx * out[1].ny === 16, 'a block over two maps is split at the code-referenced start');
+  ok(ECU.splitBlocks(buf, [block], [], false)[0] === block, 'without starts from the code a block stays as it is');
+}
+
+// TriCore: decoding, built addresses and maps found from lookup calls (self-made code)
+{
+  const TC = require(path.join(__dirname, '..', 'tricore.js'));
+  const buf = new Uint8Array(0x200), w32 = (o, w) => { buf[o] = w & 255; buf[o + 1] = (w >>> 8) & 255; buf[o + 2] = (w >>> 16) & 255; buf[o + 3] = (w >>> 24) & 255; };
+  const h16 = (o, v) => { buf[o] = v & 255; buf[o + 1] = v >>> 8; };
+  // three calls of a lookup at 0x80: movh.a a4, 0x8000 / lea a4, [a4]0x100 / call 0x80
+  for (let k = 0; k < 3; k++) {
+    const p = k * 12; w32(p, 0x48000091); w32(p + 4, 0x400044D9);
+    const d = ((0x80 - (p + 8)) / 2) & 0xffffff; w32(p + 8, 0x6D | ((d >>> 16) & 0xff) << 8 | (d & 0xffff) << 16);
+  }
+  h16(0x80, 0x9000);                                   // ret
+  h16(0x100, 4); [10, 20, 30, 40].forEach((v, i) => h16(0x102 + 2 * i, v)); [100, 200, 300, 400].forEach((v, i) => h16(0x10A + 2 * i, v));   // curve [n][X][values]
+  const base = 0x80000000;
+  const i0 = TC.decode(buf, 0, base), i1 = TC.decode(buf, 4, base + 4), i2 = TC.decode(buf, 8, base + 8), r = TC.decode(buf, 0x80, base + 0x80);
+  ok(i0.mn === 'movh.a' && i0.ops === 'a4, 0x8000' && i1.mn === 'lea' && i1.ops === 'a4, [a4]256', 'TriCore movh.a and lea decoded');
+  ok(i2.kind === 'call' && i2.target === base + 0x80 && r.kind === 'ret' && r.len === 2, 'TriCore call target and 16-bit ret');
+  const L = TC.listing(buf, 0, 12, base, {});
+  ok(L[1].ea === base + 0x100 && L[2].args && L[2].args.a4 === base + 0x100, 'built address and call argument a4 followed');
+  const mf = TC.mapsFromCode(buf, { base });
+  const m = mf.maps[0];
+  ok(mf.fns.length === 1 && m && m.type === '1D' && m.nx === 4 && m.X === 0x102 && m.Z === 0x10A && m.cb === 2 && m.pcs.length === 3, 'curve found from three lookup calls');
+  ok(TC.cached(0xA0001234) === 0x80001234 && TC.cached(0x80001234) === 0x80001234, 'non-cached segment maps onto the cached one');
+  ok(!TC.isCode(new Uint8Array(4096)).code, 'empty data is not taken for code');
+}
+
+console.log(fails ? fails + ' FAILED' : 'all checks passed');
+process.exit(fails ? 1 : 0);
