@@ -219,6 +219,7 @@ tool('open_ecu_file', 'Open an ECU flash file from disk as file A (the file you 
       const dp = path.resolve(String(a.definition)), text = fs.readFileSync(dp, 'latin1');
       const isXdf = /\.xdf$/i.test(dp) || /<XDFFORMAT/i.test(text.slice(0, 2000));
       const d = isXdf ? ECU.parseXdf(text) : ECU.a2lOnto(text, buf, Object.assign({ detected: scan(buf, 'auto', img ? img.base : undefined).maps.filter((m) => /^(inline|delphi|code)$/.test(m.src)) }, img ? { base: img.base, alias: true } : {}));
+      if (d.reject) throw new Error(path.basename(dp) + ' does not fit ' + S.A.name + ': as it is ' + Math.round(d.fit * 100) + ' % of its curves and maps fit, moved only ' + d.tried.placed + ' of ' + d.tried.curves + ' could be placed by their own axes. Probably another ECU family. Not loaded.');
       const inFile = d.maps.filter((m) => m.Z + ECU.span(m) <= buf.length);
       if (!inFile.length) throw new Error('No map of ' + path.basename(dp) + ' lies inside ' + S.A.name + (d.skipped && d.skipped.length ? ' (' + d.skipped.length + ' skipped)' : '') + '.');
       inFile.forEach((m, i) => { m.idx = i + 1; });

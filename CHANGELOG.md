@@ -3,6 +3,7 @@
 ## 1.2.0 (2026-12-03)
 
 - An A2L of a related software version can be used too: when it does not fit the file as it is, Mapsmith moves it onto the file. Shared axes and maps are placed stretch by stretch where their stored point counts and axes fit, or where a map was found in the file; every moved map says how it was placed. Tested on pairs of related files: from under 1 % to about half of the maps with the right name, about 9 in 10 of the placed names right. On the same software with a shifted layout almost all.
+- An A2L that does not fit the file, as it is or moved (for example a diesel A2L on a petrol ECU), is refused with a message instead of naming thousands of wrong places.
 - A2L, XDF and CSV files in Windows-1252 show their umlauts correctly.
 - C167 code (Bosch ME7 and other 16-bit ECUs): the code view and the connector's `disassemble` read it, with data addresses through the data page pointers and `extp` / `exts`, calls and callers. A read without addresses gets base 0x800000. Maps are not yet taken from ME7 lookup calls.
 

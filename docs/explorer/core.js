@@ -1787,12 +1787,21 @@
     opt = opt || {};
     const model = ECU.a2lModel(text);
     const r = ECU.parseA2l(null, buf, { model, base: opt.base, alias: opt.alias });
-    const fit = ECU.a2lFit(buf, r.maps);
-    if (fit >= (opt.minFit || 0.6)) return { maps: r.maps, skipped: r.skipped, fit, moved: null, base: r.base, le: r.le };
+    // as it is: the share of the curves and maps with something to check whose counts and axes fit
+    let chk = 0, ok = 0;
+    for (const m of r.maps) { if (m.kind === 'VALUE') continue; const L = ECU.a2lCheck(buf, m); if (L !== 1) { chk++; if (L >= 2) ok++; } }
+    const fit = chk ? ok / chk : 0, asIs = { maps: r.maps, skipped: r.skipped, fit, moved: null, base: r.base, le: r.le };
+    if (fit >= (opt.minFit || 0.6) && chk >= 10) return asIs;
     const t = ECU.a2lTransfer(null, buf, { model, base: r.base, detected: opt.detected });
-    // compare curves and maps only: single values cannot be checked as they are
-    const good = r.maps.filter((m) => m.kind !== 'VALUE' && ECU.a2lCheck(buf, m) >= 2).length;
-    if (t.maps.filter((m) => m.kind !== 'VALUE').length <= good) return { maps: r.maps, skipped: r.skipped, fit, moved: null, base: r.base, le: r.le };
+    // moved: only when enough curves and maps were placed by their own check (not just by neighbours); a definition
+    // of another ECU family places a few by chance at most
+    const curves = (model.all.CHARACTERISTIC || []).filter((c) => /^(CURVE|MAP)$/.test(c.args[2])).length;
+    const sm = t.maps.filter((m) => m.kind !== 'VALUE' && m.conf !== 'neighbours').sort((p, q) => p.raw - q.raw), strong = sm.length;
+    // related versions: long stretches moved by the same amount; chance hits of another family: scattered shifts
+    let inRuns = 0; for (let i = 0, j = 0; i <= sm.length; i++) if (i === sm.length || (i > j && sm[i].d !== sm[j].d)) { if (i - j >= 5) inRuns += i - j; j = i; }
+    const movedOk = strong >= Math.max(Math.min(30, Math.ceil(curves / 2)), 0.08 * curves) && inRuns >= 0.9 * strong;
+    if (fit >= 0.3 && chk >= 10 && (!movedOk || ok >= strong)) return asIs;
+    if (!movedOk) return { maps: [], skipped: r.skipped, fit, moved: null, reject: true, tried: { placed: strong, curves }, base: r.base, le: r.le };
     for (const m of t.maps) {
       m.lab.d = (m.lab.d ? m.lab.d + ' · ' : '') + 'Moved from a related software version (' + (m.d > 0 ? '+' : '') + m.d + ' bytes, placed by: ' +
         (m.conf === 'found map' ? 'a map found in this file' : m.conf === 'counts and axes' ? 'its stored point counts and axes' : m.conf === 'axes' ? 'its axes' : 'its neighbours') + '). Check before you rely on the name.';

@@ -4302,6 +4302,11 @@ async function loadDefinition(file) {
       await new Promise((ok) => setTimeout(ok, 30));
       const found = S.maps.filter((m) => /^(inline|delphi|code)$/.test(m.src));
       r = ECU.a2lOnto(text, S.A.orig, Object.assign({ detected: found }, S.A.img ? { base: S.A.img.base, alias: true } : {})); kind = 'ASAP2 A2L'; r.title = file.name;
+      if (r.reject) {
+        alert('This A2L does not fit this file, so it was not loaded.\n\nAs it is, ' + Math.round(r.fit * 100) + ' % of its curves and maps fit; moved, only ' + r.tried.placed + ' of ' + r.tried.curves +
+          ' could be placed by their own axes. It probably belongs to another ECU family (for example a diesel A2L on a petrol ECU).\n\nUse an A2L of the same ECU and a related software version.');
+        return;
+      }
       if (r.moved) {
         const st = r.moved.stats; kind = 'ASAP2 A2L, moved onto this file';
         setTimeout(() => toast('This A2L belongs to another software version (' + Math.round(r.fit * 100) + ' % fit as it is). Moved onto this file: ' + st.placed + ' of ' + st.total +
