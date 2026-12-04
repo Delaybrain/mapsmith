@@ -1608,11 +1608,18 @@ function scan() {
       }
     } catch (e) { console.warn('TriCore code maps', e); }
   }
-  // C167 (Bosch ME7 and other 16-bit ECUs): the code view reads it; a read without addresses gets base 0x800000.
-  // Maps from its lookup calls are not taken yet: the routines pass the second axis in a way not followed yet.
+  // C167 (Bosch ME7 and other 16-bit ECUs): code view, and maps passed to the lookup routines (far pointers in R12/R13,
+  // R14/R15 or on the stack); a read without addresses gets base 0x800000
   S.c167 = null;
-  if (!S.tc && window.C167 && S.le && !S.calOnly) {
-    try { if (C167.isCode(buf).code) { S.c167 = { dpps: C167.dpps(buf) }; if (!S.base && !S.A.img) { S.base = 0x800000; $('optBase').value = ECU.hex(S.base); S.autoBase = true; } } } catch (e) { console.warn('C167 code', e); }
+  if (!S.tc && window.C167 && S.le && !S.calOnly && (S.det === 'auto' || S.det === 'inline' || S.det === 'both')) {
+    try {
+      if (C167.isCode(buf).code) {
+        S.c167 = { dpps: C167.dpps(buf) };
+        if (!S.base && !S.A.img) { S.base = 0x800000; $('optBase').value = ECU.hex(S.base); S.autoBase = true; }
+        const c = C167.codeMaps(buf, maps, { base: S.base || 0x800000 });
+        if (c) { codeStarts = c.starts; if (c.maps.length) { maps = maps.concat(c.maps); info.push(c.info); } }
+      }
+    } catch (e) { console.warn('C167 code', e); }
   }
   // PowerPC VLE (Bosch MG1, NXP MPC57xx): maps passed to the lookup routines, also with the point counts as numbers
   S.vle = null;

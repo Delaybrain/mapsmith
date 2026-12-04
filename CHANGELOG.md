@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Maps from the code for C167 (Bosch ME7): the lookup routines get the map as a far pointer (offset + page) in R12 / R13, R14 / R15 or on the stack. Stand-alone axes (axis search routines) are not taken for curves. Measured on 59 ME7 pairs: 2D maps 34-36 -> 43 %, curves 29 -> 37 %, precision 94 %.
+
 ## 1.3.0 (2026-12-04)
 
 - PowerPC VLE code (Bosch MG1 on NXP MPC57xx): the code view, the connector's `disassemble` and maps from the lookup calls, including routines that get the point counts as numbers (r5 / r6), the axes (r7 / r8) and the values (r9). Measured on 16 MG1 pairs: 2D maps 22 -> 49 %, curves 25 -> 58 %, precision 85 -> 92 %.

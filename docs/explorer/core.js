@@ -1043,7 +1043,7 @@
   ECU.mapsFromCalls = function (buf, calls, starts, opts) {
     opts = opts || {};
     const N = buf.length, sh = ECU.shapes(buf, !!opts.le, opts.maxN || 64), rd = sh.rd, even = sh.even;
-    const sorted = Float64Array.from(starts || []).sort();
+    const sorted = Float64Array.from(starts || []).sort(), startSet = new Set(starts || []);
     const nextStart = (z) => { let lo = 0, hi = sorted.length - 1, r = null; while (lo <= hi) { const m = (lo + hi) >> 1; if (sorted[m] >= z) { r = sorted[m]; hi = m - 1; } else lo = m + 1; } return r; };
     const rough = (z, n, w) => {
       if (z < 0 || z + n * w > N) return 9;
@@ -1065,7 +1065,14 @@
       const S = list[0].a.length;
       // 'hdr': the first argument is the map itself, starting with its counts (a later slot with a counted object is
       // an axis, not a map: Siemens passes axes like that)
-      const kh = 0, hdr = list.map((c) => sh.inlineAt(c.a[0])), nH = hdr.filter(Boolean).length;
+      // opts.hdrAny (C167): the map may come in any slot (a far pointer in a register pair); else only in the first
+      let kh = 0;
+      if (opts.hdrAny) { let bn = -1; for (let k = 0; k < S; k++) { const n = list.filter((c) => c.a[k] >= 0 && sh.inlineAt(c.a[k])).length; if (n > bn) { bn = n; kh = k; } } }
+      const hdr = list.map((c) => sh.inlineAt(c.a[kh]));
+      let nH = hdr.filter(Boolean).length;
+      // C167: a counted axis whose 'values' are where the code points at another object is a stand-alone axis (ME7
+      // axis search routines get only the axis), not a curve
+      if (opts.hdrAny && nH && hdr.filter((h) => h && h.type === '1D' && startSet.has(h.Zraw)).length > nH * 0.5) nH = 0;
       // 'sep': one or two slots hold axes, another one the values
       const axIn = []; for (let k = 0; k < S; k++) axIn.push(list.map((c) => axisAt(c.a[k])));
       const cnt = axIn.map((l) => l.filter(Boolean).length);
@@ -1074,7 +1081,7 @@
       // values: the slot (not an axis slot) that most often holds an address, preferring one that is no axis itself
       let kv = -1; { let b = -1; for (let k = 0; k < S; k++) { if (k === kx || k === ky) continue; const n = list.filter((c, i) => c.a[k] >= 0 && !axIn[k][i]).length; if (n > b) { b = n; kv = k; } } if (b < nX * 0.6) kv = -1; }
       const nS = kv >= 0 ? nX : 0;
-      const kind = nH >= nS ? 'hdr' : 'sep', good = Math.max(nH, nS);
+      const kind = nH >= nS || (opts.hdrAny && nH >= nS * 0.8) ? 'hdr' : 'sep', good = Math.max(nH, nS);
       if (good < 3 || good < list.length * 0.6) return;
       const sep = kind === 'sep' ? axIn[kx] : null, ys = kind === 'sep' && ky >= 0 ? axIn[ky] : null;
       const zOf = (c, i) => (kind === 'hdr' ? (hdr[i] ? hdr[i].Zraw : null) : sep[i] && c.a[kv] >= 0 ? c.a[kv] : null);

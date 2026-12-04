@@ -61,6 +61,11 @@ function scan(buf, detection, imgBase) {
     const c = TC.codeMaps(buf, maps, { base: imgBase });
     if (c) { tc = { base: c.base, globals: c.globals, fns: c.fns }; le = true; starts = c.starts; if (c.maps.length) { maps = maps.concat(c.maps); info.push(c.info); } }
   }
+  // C167 (Bosch ME7): maps passed to the lookup routines
+  if (!tc && le && (det === 'auto' || det === 'inline') && C167.isCode(buf).code) {
+    const c = C167.codeMaps(buf, maps, { base: imgBase != null ? imgBase : 0x800000 });
+    if (c) { starts = c.starts; if (c.maps.length) { maps = maps.concat(c.maps); info.push(c.info); } }
+  }
   // PowerPC VLE (Bosch MG1): maps passed to the lookup routines, point counts also as numbers
   let vle = null;
   if (!tc && !le && (det === 'auto' || det === 'inline') && !maps.some((m) => m.src === 'delphi')) {

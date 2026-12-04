@@ -105,11 +105,12 @@
     opts = opts || {};
     const base = opts.base != null ? opts.base : 0x800000, N = buf.length;
     const rg = new Array(16).fill(null), out = [], entries = new Set();
+    let pushed = [];   // values put on the stack (mov [-r0], Rn) since the last call: arguments after R15
     // call targets first, to reset the registers there
     for (let o = 0; o + 4 <= N; o += 2) {
       if (buf[o] === 0xda && buf[o + 1] >= 0x80 && buf[o + 1] <= 0x9f) entries.add((((buf[o + 1] << 16) | u16(buf, o + 2)) - base) >>> 0);
     }
-    const reset = () => rg.fill(null);
+    const reset = () => { rg.fill(null); pushed = []; };
     let o = opts.from || 0;
     const to = Math.min(opts.to || N, N);
     let skip = 0;
@@ -123,10 +124,11 @@
         case 0xe0: rg[b1 & 15] = b1 >> 4; break;                                              // mov Rn, #imm4
         case 0xf0: rg[b1 >> 4] = rg[b1 & 15]; break;                                         // mov Rn, Rm
         case 0x06: if (b1 >= 0xf0 && rg[b1 & 15] != null) rg[b1 & 15] = (rg[b1 & 15] + w) & 0xffff; else if (b1 >= 0xf0) rg[b1 & 15] = null; break;   // add Rn, #imm16
+        case 0x88: if ((b1 & 15) === 0) pushed.push(rg[b1 >> 4]); break;                   // mov [-r0], Rn: a stack argument
         case 0x08: { const r = b1 >> 4; if (!(b1 & 8) && rg[r] != null) rg[r] = (rg[r] + (b1 & 7)) & 0xffff; else rg[r] = null; break; }   // add Rn, #imm3
         case 0xda: case 0xca: case 0xbb: case 0xe2: case 0xab: {
           const t = op === 0xda ? ((b1 << 16) | w) - base : op === 0xbb ? o + 2 + 2 * s8(b1) : op === 0xab ? -1 : (((o + base) & 0xff0000) | w) - base;
-          out.push({ pc: o, t, r: [rg[12], rg[13], rg[14], rg[15]] });
+          out.push({ pc: o, t, r: [rg[12], rg[13], rg[14], rg[15]], s: pushed.slice().reverse() }); pushed = [];
           for (const k of [1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15]) rg[k] = null;        // the callee may change these
           break;
         }
@@ -193,15 +195,17 @@
       // per register: through its DPP, or as an offset in one of the calibration pages (routines that set the
       // page themselves with extp); per register pair: offset + page, offset + segment
       const a = [];
+      a.push(page(r12, r13), page(r14, r15), segm(r12, r13), segm(r14, r15));   // far pointers first (ME7 lookups)
+      // stack arguments (after R15): offset + page pairs and single values
+      const st = c.s || []; a.push(page(st[0], st[1]), page(st[2], st[3]), near(st[0]), near(st[1]), near(st[2]), near(st[3]));
       for (const v of c.r) { a.push(near(v)); for (const p of pages) a.push(v == null || v > 0x3fff ? -1 : off(p * 0x4000 + v)); }
-      a.push(page(r12, r13), segm(r12, r13), page(r14, r15), segm(r14, r15));
       if (!a.some((x) => x >= 0)) continue;
       if (!by.has(c.t)) by.set(c.t, []);
       by.get(c.t).push({ pc: c.pc, a });
       for (const x of a) if (x >= 0) starts.add(x);
     }
     const sites = new Map(); by.forEach((l, t) => { if (l.length >= 3) sites.set(t, l); });
-    return ECUref().mapsFromCalls(buf, sites, starts, { le: true });
+    return ECUref().mapsFromCalls(buf, sites, starts, { le: true, hdrAny: true });
   };
   // Maps from the code for a C167 file, next to the maps found otherwise; null when it is not C167 code.
   C167.codeMaps = function (buf, existing, opts) {
