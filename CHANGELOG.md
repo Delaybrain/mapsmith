@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 (2026-12-04)
 
 - PowerPC VLE code (Bosch MG1 on NXP MPC57xx): the code view, the connector's `disassemble` and maps from the lookup calls, including routines that get the point counts as numbers (r5 / r6), the axes (r7 / r8) and the values (r9). Measured on 16 MG1 pairs: 2D maps 22 -> 49 %, curves 25 -> 58 %, precision 85 -> 92 %.
+- A VLE read without addresses (.bin) gets its memory address from the code: the window of the file's size that covers the most flash references (pages the program stores into count as RAM), aligned where the axes passed to the lookup routines rise.
 
 ## 1.2.0 (2026-12-03)
 

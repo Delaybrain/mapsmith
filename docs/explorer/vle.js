@@ -86,6 +86,34 @@
     }
     return { code: blr >= 500 && good >= 2000 && good > bl * 0.5, blr, bl, good };
   };
+  // Memory address of file offset 0 for a read without addresses (.bin). e_lis builds absolute addresses. The program
+  // never stores into its flash: 64 KB pages that get stores are RAM or registers and are left out. The window of the
+  // file's size that covers the most of the other references gives the rough base; among the windows that cover as
+  // many, the one where the axes passed to lookup routines (with their point counts as numbers) rise is the exact one.
+  VLE.guessBase = function (buf) {
+    const N = buf.length, span = Math.ceil(N / 65536), w = VLE.walk(buf, { base: 0, sda: {} });
+    const rd = new Map(), st = new Map();
+    for (const r of w.refs) { if (r.ea < 0x10000) continue; const k = r.ea >>> 16, m = r.st ? st : rd; m.set(k, (m.get(k) || 0) + 1); }
+    const flash = new Map(); rd.forEach((n, k) => { if ((st.get(k) || 0) <= n * 0.02) flash.set(k, n); });
+    const keys = [...flash.keys()].sort((x, y) => x - y), cover = new Map();
+    for (const k of keys) for (let b = Math.max(0, k - span + 1); b <= k; b++) {
+      if (cover.has(b)) continue; let n = 0; for (const [kk, v] of flash) if (kk >= b && kk < b + span) n += v; cover.set(b, n);
+    }
+    let top = 0; cover.forEach((n) => { if (n > top) top = n; });
+    const cands = [...cover].filter(([, n]) => n >= top * 0.99).map(([b]) => b * 65536);
+    if (!cands.length) return 0;
+    if (cands.length === 1) return cands[0];
+    // exact: call arguments (count, address) whose axis rises at address - base
+    const sh = ECUref().shapes(buf, false, 64), pairs = [];
+    for (const c of w.calls) {
+      const ns = c.r.filter((v) => v != null && v >= 2 && v <= 64), as = c.r.filter((v) => v != null && flash.has(v >>> 16));
+      for (const n of ns) for (const a of as) pairs.push([n, a]);
+      if (pairs.length > 20000) break;
+    }
+    let best = cands[0], bn = -1;
+    for (const b of cands) { let n = 0; for (const [k, a] of pairs) { const o = a - b; if (o >= 0 && o < N && (sh.rising(o, k, 2) || sh.rising(o, k, 1))) n++; } if (n > bn) { bn = n; best = b; } }
+    return best;
+  };
   // Small data bases: r13 and r2 set by e_lis + e_or2i / e_add16i in the start-up code (the most frequent values).
   VLE.sdaBases = function (buf, base) {
     const seen = { 2: new Map(), 13: new Map() };
@@ -211,7 +239,8 @@
   };
   VLE.codeMaps = function (buf, existing, opts) {
     opts = opts || {};
-    const base = opts.base || 0, ic = VLE.isCode(buf, base); if (!ic.code) return null;
+    const ic = VLE.isCode(buf, 0); if (!ic.code) return null;
+    const base = opts.base != null ? opts.base : VLE.guessBase(buf);   // a .bin read has no addresses
     const r = VLE.mapsFromCode(buf, { base });
     const added = ECUref().addCodeMaps(existing, r.maps, false);
     return { maps: added, base, fns: r.fns, starts: r.starts, sda: r.sda, info: added.length ? { kind: 'Maps from the code (VLE lookup calls)', from: added[0].Z, to: added[added.length - 1].Z, count: added.length, le: false } : null };

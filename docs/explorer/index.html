@@ -1028,7 +1028,7 @@ function winIdx(L) {
   const find = (t) => { let lo = 0, hi = L.n - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (L.t[mid] < t) lo = mid + 1; else hi = mid; } return lo; };
   return [find(S.ov.win[0]), Math.max(find(S.ov.win[0]), find(S.ov.win[1]))];
 }
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 function setEdit(on) {
   S.editOn = !!on;
   $('btnEdit').setAttribute('aria-pressed', String(S.editOn));
@@ -1618,8 +1618,12 @@ function scan() {
   S.vle = null;
   if (!S.tc && window.VLE && !S.le && (S.det === 'auto' || S.det === 'inline' || S.det === 'both') && !maps.some((m) => m.src === 'delphi')) {
     try {
-      const c = VLE.codeMaps(buf, maps, { base: S.A.img ? S.A.img.base : S.base || 0 });
-      if (c) { S.vle = { sda: c.sda }; codeStarts = c.starts; if (c.maps.length) { maps = maps.concat(c.maps); info.push(c.info); } }
+      const c = VLE.codeMaps(buf, maps, { base: S.A.img ? S.A.img.base : S.base || undefined });
+      if (c) {
+        S.vle = { sda: c.sda }; codeStarts = c.starts;
+        if (!S.base && c.base) { S.base = c.base; $('optBase').value = ECU.hex(c.base); S.autoBase = true; }   // guessed for a .bin
+        if (c.maps.length) { maps = maps.concat(c.maps); info.push(c.info); }
+      }
     } catch (e) { console.warn('VLE code maps', e); }
   }
   // Bosch PowerPC (ME9, MED9, EDC16 ...): maps passed to the lookup routines; MED9 reads without addresses get base 0x400000

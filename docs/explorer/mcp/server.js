@@ -18,7 +18,7 @@ const TC = require('../tricore.js');
 const C167 = require('../c167.js');
 const VLE = require('../vle.js');
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const log = (...a) => process.stderr.write('[mapsmith] ' + a.join(' ') + '\n');   // stdout is reserved for the protocol
 
 // ------------------------------------------------------------------ label packs (labels/*.js)
@@ -64,8 +64,8 @@ function scan(buf, detection, imgBase) {
   // PowerPC VLE (Bosch MG1): maps passed to the lookup routines, point counts also as numbers
   let vle = null;
   if (!tc && !le && (det === 'auto' || det === 'inline') && !maps.some((m) => m.src === 'delphi')) {
-    const c = VLE.codeMaps(buf, maps, { base: imgBase || 0 });
-    if (c) { vle = { base: imgBase || 0, sda: c.sda }; starts = c.starts; if (c.maps.length) { maps = maps.concat(c.maps); info.push(c.info); } }
+    const c = VLE.codeMaps(buf, maps, { base: imgBase != null ? imgBase : undefined });
+    if (c) { vle = { base: c.base, sda: c.sda }; starts = c.starts; if (c.maps.length) { maps = maps.concat(c.maps); info.push(c.info); } }
   }
   // Bosch PowerPC: maps passed to the lookup routines (not for Delphi files, their directory says it all)
   let ppcBase = null;

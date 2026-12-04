@@ -16,7 +16,7 @@ Runs in your browser. Your files are read by the page itself and never uploaded.
 
 <p align="center">
 <img alt="Licence: GPL-3.0" src="https://img.shields.io/badge/licence-GPL--3.0-1F5FD1">
-<img alt="Version 1.2.0" src="https://img.shields.io/badge/version-1.2.0-1F5FD1">
+<img alt="Version 1.3.0" src="https://img.shields.io/badge/version-1.3.0-1F5FD1">
 <img alt="Works offline" src="https://img.shields.io/badge/works-offline-2E7D32">
 <img alt="No install, no account" src="https://img.shields.io/badge/no%20install-no%20account-2E7D32">
 </p>
