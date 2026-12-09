@@ -18,7 +18,7 @@ const TC = require('../tricore.js');
 const C167 = require('../c167.js');
 const VLE = require('../vle.js');
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const log = (...a) => process.stderr.write('[mapsmith] ' + a.join(' ') + '\n');   // stdout is reserved for the protocol
 
 // ------------------------------------------------------------------ label packs (labels/*.js)
@@ -675,39 +675,58 @@ tool('set_value', 'Set one single value (see list_values) in the working copy of
     return (e.n || 'Value') + ' at ' + ECU.hex(o) + ' set to ' + valText(e, S.A.work) + '. Original: ' + valText(e, S.A.orig) + '.';
   });
 
-// ------------------------------------------------------------------ fault codes (label pack "dtcs")
-function dtcRows() {
+// ------------------------------------------------------------------ fault codes (label pack "dtcs", or found by pattern)
+// Without a label pack the file is searched for lists of codes (ECU.findDtcLists). Those are a guess at where a list
+// starts and ends: they are shown, entries can be put back from file B (its bytes), nothing is switched off.
+function dtcFound() {
+  if (!S.A) return [];
+  if (S.dtcFoundFor !== S.A) { S.dtcFoundFor = S.A; S.dtcFoundL = ECU.findDtcLists(S.A.orig, S.le).slice(0, 4); }
+  return S.dtcFoundL;
+}
+function dtcSource(pick) {
   const d = S.packUsed && S.packUsed.mode === 'address' ? S.packUsed.pack.dtcs : null;
+  if (d) return d;
+  const f = dtcFound()[(pick || 1) - 1]; if (!f) return null;
+  const sameB = S.B && S.B.orig.length === S.A.orig.length;
+  return { at: ECU.hex(f.at), n: f.n, cb: 2, found: f, stock: sameB ? Array.from({ length: f.n }, (_, i) => ECU.readAt(S.B.orig, f.at + 2 * i, 2, false, S.le)) : null };
+}
+function dtcRows(pick) {
+  const d = dtcSource(pick);
   if (!d || !S.A) return [];
   const at = ECU.parseHex(d.at), cb = d.cb || 2;
   return Array.from({ length: d.n }, (_, i) => {
     const o = at + cb * i, cur = ECU.readAt(S.A.work, o, cb, false, S.le), orig = ECU.readAt(S.A.orig, o, cb, false, S.le), stock = d.stock ? d.stock[i] : null;
-    return { i, o, cb, cur, orig, stock, emis: ECU.dtcEmission(cur) || ECU.dtcEmission(stock) || ECU.dtcEmission(orig), name: (d.names || {})[ECU.dtcText(cur || stock || orig)] || '' };
+    return { i, o, cb, cur, orig, stock, found: !!d.found, emis: ECU.dtcEmission(cur) || ECU.dtcEmission(stock) || ECU.dtcEmission(orig), name: (d.names || {})[ECU.dtcText(cur || stock || orig)] || '' };
   });
 }
-tool('list_fault_codes', 'List the fault codes this software stores (label pack field "dtcs"): one entry per fault path, 0 = that check stores no code. Shows which entries differ from stock. Use restore_fault_codes to put entries back to stock; emission-related codes are never switched off.',
-  { not_stock_only: bool('Only entries that differ from stock'), filter: str('Text in the code or its meaning, e.g. P04 or rail') }, [],
+tool('list_fault_codes', 'List the fault codes this software stores (label pack field "dtcs"): one entry per fault path, 0 = that check stores no code. Shows which entries differ from stock. Without a label pack the file is searched for such lists (found by pattern: list ends are a guess, "stock" is then file B). Use restore_fault_codes to put entries back; emission-related codes are never switched off.',
+  { not_stock_only: bool('Only entries that differ from stock (or from file B)'), filter: str('Text in the code or its meaning, e.g. P04 or rail'), list: num('Without a label pack: which found list (1 = most likely, default)') }, [],
   (a) => {
     if (!S.A) throw new Error('Open an ECU file first.');
-    let rows = dtcRows();
-    if (!rows.length) return 'The label pack of this software has no fault code list (or no pack matches this file by address).';
-    const d = S.packUsed.pack.dtcs;
+    let rows = dtcRows(a.list);
+    if (!rows.length) return 'No label pack with a fault code list for this software, and the search found no list of codes in the file.';
+    const d = dtcSource(a.list);
+    const head = d.found
+      ? 'No label pack with a fault code list. Lists found by pattern (16-bit words that read as fault codes): ' + dtcFound().map((f, k) => (k + 1) + ') ' + ECU.hex(f.at) + ', ' + f.n + ' entries, ' + f.codes + ' different codes').join('; ') +
+        '. Showing list ' + (a.list || 1) + '. Where it starts and ends is a guess' + (d.stock ? '; "stock" below is file B' : '; open the stock file as B to see changed entries') + '.' + String.fromCharCode(10)
+      : '';
     if (a.not_stock_only) rows = rows.filter((r) => r.stock != null && r.cur !== r.stock);
     if (a.filter) { const q = String(a.filter).toLowerCase(); rows = rows.filter((r) => (ECU.dtcText(r.cur) + ' ' + ECU.dtcText(r.stock) + ' ' + r.name).toLowerCase().includes(q)); }
     const st = (r) => (r.stock == null ? '' : r.cur === r.stock ? (r.cur ? 'as stock' : 'empty slot') : r.cur === 0 ? 'OFF' : 'changed');
-    return 'Fault code list at ' + ECU.hex(ECU.parseHex(d.at)) + ', ' + d.n + ' entries. ' + (d.note || '') + '\n' + rows.length + ' shown:\n' + rows.map((r) =>
+    return head + 'Fault code list at ' + ECU.hex(ECU.parseHex(d.at)) + ', ' + d.n + ' entries. ' + (d.note || '') + '\n' + rows.length + ' shown:\n' + rows.map((r) =>
       '#' + (r.i + 1) + ' ' + ECU.hex(r.o) + '  ' + (ECU.dtcText(r.cur) || '----') + (r.stock != null ? ' (stock ' + (ECU.dtcText(r.stock) || '----') + ')' : '') + '  ' + st(r) + (r.emis ? ', emission-related' : '') + (r.name ? '  ' + r.name : '')).join('\n');
   });
-tool('restore_fault_codes', 'Put fault code list entries back to their stock code in the working copy of file A (undo with undo_edit). Give entry numbers from list_fault_codes, or all=true for every entry that differs from stock.',
-  { entries: { type: 'array', items: { type: 'number' }, description: 'Entry numbers (#) from list_fault_codes' }, all: bool('Restore every entry that differs from stock') }, [],
+tool('restore_fault_codes', 'Put fault code list entries back to their stock code in the working copy of file A (undo with undo_edit). Give entry numbers from list_fault_codes, or all=true for every entry that differs from stock. For a list found by pattern, "stock" is file B (same size as A).',
+  { entries: { type: 'array', items: { type: 'number' }, description: 'Entry numbers (#) from list_fault_codes' }, all: bool('Restore every entry that differs from stock'), list: num('Without a label pack: which found list (as in list_fault_codes)') }, [],
   (a) => {
     if (!S.A) throw new Error('Open an ECU file first.');
-    const rows = dtcRows(); if (!rows.length) throw new Error('No fault code list in the label pack of this software.');
+    const rows = dtcRows(a.list); if (!rows.length) throw new Error('No fault code list: no label pack with one, and none found in the file.');
+    if (rows[0].stock == null) throw new Error('This list was found by pattern and has no stock codes: open the stock file as B (same size) first.');
     const pick = a.all ? rows.filter((r) => r.stock != null && r.cur !== r.stock) : (a.entries || []).map((k) => rows[k - 1]).filter((r) => r && r.stock != null && r.cur !== r.stock);
     if (!pick.length) return 'Nothing to restore: the chosen entries are as stock.';
     const rec = pick.map((r) => { const before = ECU.readAt(S.A.work, r.o, r.cb, false, S.le); ECU.writeAt(S.A.work, r.o, r.cb, r.stock, S.le, false); return { o: r.o, cb: r.cb, fl: false, before }; });
     S.undo.push({ what: pick.length + ' fault code(s) restored', rec });
-    return 'Restored ' + pick.length + ' entr' + (pick.length === 1 ? 'y' : 'ies') + ': ' + pick.map((r) => '#' + (r.i + 1) + ' ' + ECU.dtcText(r.stock)).join(', ') + '. The list sits in the program code area: its checksum changes (save_ecu_file corrects it when the pack knows the checksum and correction is on, otherwise the flash tool must).';
+    return 'Restored ' + pick.length + ' entr' + (pick.length === 1 ? 'y' : 'ies') + ': ' + pick.map((r) => '#' + (r.i + 1) + ' ' + ECU.dtcText(r.stock)).join(', ') + (rows[0].found ? '. These are the bytes of file B again; a checksum over this area changes (save_ecu_file corrects checksums a label pack knows, otherwise the flash tool must).' : '. The list sits in the program code area: its checksum changes (save_ecu_file corrects it when the pack knows the checksum and correction is on, otherwise the flash tool must).');
   });
 
 // ------------------------------------------------------------------ templates (label pack "templates", experimental)

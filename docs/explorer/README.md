@@ -41,6 +41,7 @@ Measured on our own test files, the automatic detection finds about 85 % of the 
 - Axis points can be edited; maps that share the axis and copies of a map are named.
 - 8, 16 and 32-bit values and 32-bit floats.
 - **Check before saving:** large changes, copies that differ, axes that stop rising, maps above a limit the code applies, changed bytes outside the maps. Every save is a new file.
+- **Fault codes** (list menu › Fault codes): the list of codes the software stores. With a label pack that knows it (field `dtcs`): stock code, meaning, restore, switch off (never for emission-related codes). Without one, Mapsmith searches the file for lists of 16-bit words that read as fault codes; such a list is view only, and entries that differ from file B can be put back from B. Measured on 162 Bosch files with A2L: the real list is among the first three found in 131, found at all in 143.
 - **Checksums** are corrected only for software whose checksum a loaded label pack knows (experimental, off by default). Otherwise your flash tool has to correct them.
 
 ## Code view (PowerPC and TriCore)

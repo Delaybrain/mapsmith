@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 (2026-12-09)
 
+- Fault codes without a label pack: Mapsmith searches the file for the list of codes the ECU stores (16-bit words that read as fault codes, P0401 stored as 0x0401, with the repeats and close neighbours such lists have) and shows the most likely lists. Measured on 162 Bosch files with A2L (EDC17, MED17, MEVD17, MD1, MG1): the real list is found in 143, among the first three in 131. Such a list is view only: entries that differ from a stock file B can be put back from B, nothing is switched off, and *Copy as pack entry* gives a start for a label pack. Connector: `list_fault_codes` and `restore_fault_codes` work on found lists too (`list` picks one).
 - Maps from the code for C167 (Bosch ME7): the lookup routines get the map as a far pointer (offset + page) in R12 / R13, R14 / R15 or on the stack. Stand-alone axes (axis search routines) are not taken for curves. Measured on 59 ME7 pairs: 2D maps 34-36 -> 43 %, curves 29 -> 37 %, precision 94 %.
 
 ## 1.3.0 (2026-12-04)

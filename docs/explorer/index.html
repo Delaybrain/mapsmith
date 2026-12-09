@@ -1028,7 +1028,7 @@ function winIdx(L) {
   const find = (t) => { let lo = 0, hi = L.n - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (L.t[mid] < t) lo = mid + 1; else hi = mid; } return lo; };
   return [find(S.ov.win[0]), Math.max(find(S.ov.win[0]), find(S.ov.win[1]))];
 }
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 function setEdit(on) {
   S.editOn = !!on;
   $('btnEdit').setAttribute('aria-pressed', String(S.editOn));
@@ -1997,7 +1997,7 @@ function renderList() {
   if (S.listMode !== 'values' && dtcPack()) {
     const dr = dtcRows(), off = dr.filter((r) => r.stock != null && r.cur !== r.stock).length;
     h += '<div class="group-tools"><button class="btn btn--ghost btn--sm" type="button" data-dtc>Fault codes · ' + dr.length + (off ? ' · ' + off + ' not as stock' : '') + '</button></div>';
-  }
+  } else if (S.listMode !== 'values' && S.A) h += '<div class="group-tools"><button class="btn btn--ghost btn--sm" type="button" data-dtc title="no label pack with a fault code list: search the file for one">Fault codes…</button></div>';
   el.innerHTML = h;
   el.querySelectorAll('[data-suggest]').forEach((b) => b.onclick = openNames);
   el.querySelectorAll('[data-dtc]').forEach((b) => b.onclick = openDtc);
@@ -4094,12 +4094,25 @@ function expCfg() { return Object.assign({ tpl: false, code: false }, store.get(
 function packTemplates() { return (S.packUsed && S.packUsed.mode === 'address' && S.packUsed.pack.templates) || []; }
 function tplRead(c) { const o = ECU.parseHex(c.at) - S.base; return c.code ? ECU.readAt(S.A.work, o, 4, false, S.le) >>> 0 : ECU.readAt(S.A.work, o, c.cb || 2, !!c.sg, S.le); }
 const tplVal = (c, v) => c.code ? ECU.hex(v >>> 0, 8) : c.ask && c.ask.s ? fmtNum(v / c.ask.s, 1) + ' ' + (c.ask.u || '') : String(v);
-/* ---------- fault codes (label pack field "dtcs") ---------- */
+/* ---------- fault codes (label pack field "dtcs", or lists found by pattern) ---------- */
 // The list of codes the ECU stores, one entry per fault path; 0 = that check stores no code. Emission-related
-// codes are shown and can be restored, but Mapsmith never switches them off (ECU.dtcEmission).
+// codes are shown and can be restored, but Mapsmith never switches them off (ECU.dtcEmission). Without a label pack
+// Mapsmith searches the file for such lists (ECU.findDtcLists): those are shown, and entries can be restored from
+// file B (stock bytes back), but nothing is switched off, as the list ends are a guess.
 function dtcPack() { const p = S.packUsed; return p && p.mode === 'address' && p.pack.dtcs ? p.pack.dtcs : null; }
+function dtcFoundLists() {
+  if (!S.A) return [];
+  if (S.dtcFoundFor !== S.A) { S.dtcFoundFor = S.A; S.dtcPick = 0; try { S.dtcFoundL = ECU.findDtcLists(S.A.orig, S.le).slice(0, 4); } catch (e) { S.dtcFoundL = []; } }
+  return S.dtcFoundL;
+}
+function dtcSource() {
+  const d = dtcPack(); if (d) return d;
+  const f = dtcFoundLists()[S.dtcPick || 0]; if (!f) return null;
+  const sameB = S.B && S.B.orig.length === S.A.orig.length;
+  return { at: ECU.hex(f.at), n: f.n, cb: 2, found: f, stock: sameB ? Array.from({ length: f.n }, (_, i) => ECU.readAt(S.B.orig, f.at + 2 * i, 2, false, S.le)) : null };
+}
 function dtcRows() {
-  const d = dtcPack(); if (!d || !S.A) return [];
+  const d = dtcSource(); if (!d || !S.A) return [];
   const at = ECU.parseHex(d.at), cb = d.cb || 2;
   return Array.from({ length: d.n }, (_, i) => {
     const o = at + cb * i, cur = ECU.readAt(S.A.work, o, cb, false, S.le), orig = ECU.readAt(S.A.orig, o, cb, false, S.le);
@@ -4128,34 +4141,44 @@ function dtcWrite(items, what) {
 }
 function openDtc() { S.dtcF = S.dtcF || 'all'; renderDtc(); $('dlgDtc').showModal(); }
 function renderDtc() {
-  const d = dtcPack(), box = $('dtcBody'); if (!d) { box.innerHTML = '<p class="help">The label pack of this software has no fault code list.</p>'; return; }
+  const d = dtcSource(), box = $('dtcBody');
+  if (!d) { box.innerHTML = '<p class="help">No label pack with a fault code list for this software, and the search found no list of codes in the file.</p>'; return; }
+  const found = d.found || null;
   const rows = dtcRows(), st = rows.map(dtcState);
   const n = (f) => rows.filter((r, k) => f(r, st[k])).length;
   const F = { all: () => true, off: (r, s) => s === 'off', changed: (r, s) => s === 'off' || s === 'changed', emis: (r) => r.emis };
   const shown = rows.filter((r, k) => F[S.dtcF](r, st[k]));
-  const lbl = { stock: 'as stock', off: 'off', changed: 'changed', empty: 'empty slot', set: 'set' };
+  const lbl = { stock: found ? 'as in B' : 'as stock', off: 'off', changed: 'changed', empty: 'empty slot', set: 'set' };
   const code = (w) => (w ? '<span class="mono">' + ECU.dtcText(w) + '</span>' : '<span class="muted">–</span>');
   const lock = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:14px;height:14px"><rect x="5" y="11" width="14" height="9" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg>';
   const body = shown.map((r) => {
     const s = st[r.i], acts = [];
     if (r.stock != null && r.cur !== r.stock) acts.push('<button class="btn btn--sm" type="button" data-dtcr="' + r.i + '">Restore</button>');
-    if (r.cur && !r.emis) acts.push('<button class="btn btn--sm btn--ghost" type="button" data-dtco="' + r.i + '">Switch off</button>');
+    if (r.cur && !r.emis && !found) acts.push('<button class="btn btn--sm btn--ghost" type="button" data-dtco="' + r.i + '">Switch off</button>');
     if (r.emis && r.cur) acts.push('<span class="muted small" title="Emission-related: Mapsmith does not switch it off">' + lock + ' emission</span>');
     return '<tr' + (s === 'off' || s === 'changed' ? ' class="is-chg"' : '') + '><td class="mono">' + (r.i + 1) + '</td><td class="mono">' + ECU.hex(r.o) + '</td><td>' + code(r.cur) + '</td><td>' + (r.stock != null ? code(r.stock) : '') +
       '</td><td>' + esc(r.name) + '</td><td>' + lbl[s] + (r.cur !== r.orig ? ' <span class="tag tag--muted" title="changed here, not saved yet">edited</span>' : '') + '</td><td style="white-space:nowrap">' + acts.join(' ') + '</td></tr>';
   }).join('');
-  const seg = [['all', 'All', rows.length], ['off', 'Off', n((r, s) => s === 'off')], ['changed', 'Not as stock', n(F.changed)], ['emis', 'Emission-related', n(F.emis)]]
+  const seg = [['all', 'All', rows.length], ['off', 'Off', n((r, s) => s === 'off')], ['changed', found ? 'Differs from B' : 'Not as stock', n(F.changed)], ['emis', 'Emission-related', n(F.emis)]]
     .map(([k, t, c]) => '<button type="button" data-dtcf="' + k + '" aria-pressed="' + (S.dtcF === k) + '">' + t + ' <span class="n">' + c + '</span></button>').join('');
   const diff = rows.filter((r) => r.stock != null && r.cur !== r.stock);
-  box.innerHTML = '<p class="help" style="margin:0">' + esc(d.note || '') + ' List at ' + ECU.hex(ECU.parseHex(d.at)) + ', ' + d.n + ' entries. Emission-related codes (EGR, catalyst, oxygen sensors, particulate filter, intake swirl, readiness) can be restored, but Mapsmith does not switch them off.</p>' +
+  const L = found ? dtcFoundLists() : [];
+  const pick = found ? '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><span class="small muted">Lists found:</span><div class="seg" role="group" aria-label="List">' +
+    L.map((f, k) => '<button type="button" data-dtcl="' + k + '" aria-pressed="' + ((S.dtcPick || 0) === k) + '" title="' + f.codes + ' different codes, ' + f.zero + ' empty slots">' + ECU.hex(f.at) + ' · ' + f.n + '</button>').join('') +
+    '</div><span style="flex:1"></span><button class="btn btn--sm btn--ghost" type="button" id="dtcCopy" title="for a label pack, after you checked the list">Copy as pack entry</button></div>' : '';
+  box.innerHTML = (found
+    ? '<p class="help" style="margin:0">No label pack with a fault code list for this software. Mapsmith searched the file for lists of 16-bit words that read as fault codes (P0401 stored as 0x0401) and found ' + L.length + '; the first is the most likely. <b>Found by pattern:</b> where a list starts and ends is a guess, so it is view only' + (d.stock ? ', with entries that differ from file B restorable from B' : '; open the stock file as B to see which entries were changed') + '. Switching codes off needs a label pack with this list.</p>' + pick
+    : '<p class="help" style="margin:0">' + esc(d.note || '') + ' List at ' + ECU.hex(ECU.parseHex(d.at)) + ', ' + d.n + ' entries. Emission-related codes (EGR, catalyst, oxygen sensors, particulate filter, intake swirl, readiness) can be restored, but Mapsmith does not switch them off.</p>') +
     '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><div class="seg" role="group" aria-label="Show">' + seg + '</div><span style="flex:1"></span>' +
-    (diff.length ? '<button class="btn" type="button" id="dtcAll">Restore all ' + diff.length + ' to stock</button>' : '<span class="muted small">All entries as stock</span>') + '</div>' +
-    (shown.length ? '<div style="overflow:auto;max-height:60vh"><table class="vtab"><thead><tr><th>#</th><th>Address</th><th>Code in A</th><th>Stock</th><th>Meaning</th><th>State</th><th></th></tr></thead><tbody>' + body + '</tbody></table></div>' : '<p class="help">No entries in this group.</p>') +
+    (diff.length ? '<button class="btn" type="button" id="dtcAll">Restore all ' + diff.length + (found ? ' from B' : ' to stock') + '</button>' : d.stock ? '<span class="muted small">All entries as ' + (found ? 'in B' : 'stock') + '</span>' : '') + '</div>' +
+    (shown.length ? '<div style="overflow:auto;max-height:60vh"><table class="vtab"><thead><tr><th>#</th><th>Offset</th><th>Code in A</th><th>' + (found ? (d.stock ? 'Code in B' : '') : 'Stock') + '</th><th>Meaning</th><th>State</th><th></th></tr></thead><tbody>' + body + '</tbody></table></div>' : '<p class="help">No entries in this group.</p>') +
     (S.editOn ? '' : '<p class="help" style="margin:0">View only: press <b>E</b> (Edit) to change entries. Changes go into file A like a map edit, with undo; saving writes a new file.</p>');
   box.querySelectorAll('[data-dtcf]').forEach((b) => b.onclick = () => { S.dtcF = b.dataset.dtcf; renderDtc(); });
+  box.querySelectorAll('[data-dtcl]').forEach((b) => b.onclick = () => { S.dtcPick = +b.dataset.dtcl; renderDtc(); });
+  const cp = $('dtcCopy'); if (cp) cp.onclick = () => { const t = '"dtcs": { "at": "' + ECU.hex(found.at) + '", "n": ' + found.n + ', "cb": 2, "note": "Found by pattern in Mapsmith; checked by hand." }'; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied the pack entry. Check the list ends before you use it.'), () => toast('Copy failed: the browser blocked the clipboard.')); };
   box.querySelectorAll('[data-dtcr]').forEach((b) => b.onclick = () => { const r = rows[+b.dataset.dtcr]; dtcWrite([[r, r.stock]], 'fault code ' + ECU.dtcText(r.stock) + ' restored'); });
   box.querySelectorAll('[data-dtco]').forEach((b) => b.onclick = () => { const r = rows[+b.dataset.dtco]; dtcWrite([[r, 0]], 'fault code ' + ECU.dtcText(r.cur) + ' switched off'); });
-  const all = $('dtcAll'); if (all) all.onclick = () => dtcWrite(diff.map((r) => [r, r.stock]), diff.length + ' fault codes restored to stock');
+  const all = $('dtcAll'); if (all) all.onclick = () => dtcWrite(diff.map((r) => [r, r.stock]), diff.length + ' fault codes restored to ' + (found ? 'file B' : 'stock'));
 }
 function openTemplates() {
   const ex = expCfg(), list = packTemplates();
@@ -5155,7 +5178,7 @@ $('btnRescan').onclick = () => { $('dlgSettings').close(); if (S.A) scan(); };
 $('themeSeg').addEventListener('click', (e) => { const b = e.target.closest('[data-th]'); if (b) setTheme(b.dataset.th); });
 $('btnSettings').onclick = () => openSettings();
 initSideResize(); watchViewWidth();
-$('btnListMore').onclick = () => openMenu('list', $('btnListMore'), menuItem('listSame', (S.listOpt.same ? '✓ ' : '') + 'Group same names', 'one row per name, e.g. per gear or mode') + menuItem('suggest', 'Suggest names…', 'for maps and values without a name') + (dtcPack() ? menuItem('dtc', 'Fault codes…', 'the codes this software stores, from the label pack') : ''));
+$('btnListMore').onclick = () => openMenu('list', $('btnListMore'), menuItem('listSame', (S.listOpt.same ? '✓ ' : '') + 'Group same names', 'one row per name, e.g. per gear or mode') + menuItem('suggest', 'Suggest names…', 'for maps and values without a name') + (S.A ? menuItem('dtc', 'Fault codes…', dtcPack() ? 'the codes this software stores, from the label pack' : 'search the file for its list of fault codes') : ''));
 $('listMode').addEventListener('click', (e) => { const b = e.target.closest('[data-lm]'); if (!b) return; S.listMode = b.dataset.lm; document.querySelectorAll('#listMode [data-lm]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); renderList(); });
 { const ex = expCfg(); $('expTpl').checked = ex.tpl; $('expCode').checked = ex.code; $('expCode').disabled = !ex.tpl; }
 $('expTpl').onchange = () => { const ex = expCfg(); ex.tpl = $('expTpl').checked; if (!ex.tpl) { ex.code = false; $('expCode').checked = false; } $('expCode').disabled = !ex.tpl; store.set('ecu-explorer:exp', ex); };

@@ -24,6 +24,6 @@ they belong to whoever made them. Put yours here as `local.js`; the page and the
 | `c` | known copies `[address, first cell, last cell]` |
 | `checksums` | `sum32be` checksums Mapsmith may correct on save; only add one after checking it against a file the ECU accepted |
 | `values`, `functions`, `inputs`, `templates` | single values, function names, RAM inputs and ready-made changes for this exact software |
-| `dtcs` | the fault code list: `at` (address), `n` (entries), `cb` (2), `stock` (the stock code of every entry), `names` (`"P0335": "meaning"`), `note`. Mapsmith shows it under the list menu › Fault codes and restores entries; emission-related codes are never switched off |
+| `dtcs` | the fault code list: `at` (file offset), `n` (entries), `cb` (2), `stock` (the stock code of every entry), `names` (`"P0335": "meaning"`), `note`. Mapsmith shows it under the list menu › Fault codes and restores entries; emission-related codes are never switched off. Without this field Mapsmith searches the file for the list (found by pattern, view only); its *Copy as pack entry* gives a start for this field |
 
 The easiest way to make one: name maps in Mapsmith and export them (Save & export → My labels).

@@ -968,6 +968,91 @@
     return EMISSION.some(([a, b]) => d >= a && d <= b);
   };
 
+  // Fault code lists without a label pack: runs of 16-bit words most of which look like stored codes. A code shows its
+  // digits as hex (0x0401 = P0401), so most of them have no hex letter, while ordinary calibration words have one in
+  // about three of four cases. Codes repeat (several checks store the same code), lists have empty slots (0), and
+  // they never rise like an axis. Returns [{ at, n, score, zero, codes }] (file offsets, entries), best first.
+  // SAE codes nearly every engine ECU stores: basic sensors, crank / cam, vehicle speed, supply voltage, the ECU
+  // itself, CAN. A real list holds many of them; other data hardly any.
+  const COMMON = [[0x0100, 0x0125], [0x0190, 0x0193], [0x0200, 0x0204], [0x0234, 0x0238], [0x0261, 0x0272], [0x0300, 0x0304],
+    [0x0325, 0x0328], [0x0335, 0x0336], [0x0340, 0x0341], [0x0380, 0x0380], [0x0400, 0x0410], [0x0480, 0x0481], [0x0500, 0x0501],
+    [0x0560, 0x0563], [0x0571, 0x0571], [0x0600, 0x0608], [0x0627, 0x0629], [0x0641, 0x0643], [0x0650, 0x0651], [0x0685, 0x0686],
+    [0x0697, 0x0697], [0xc001, 0xc001], [0xc100, 0xc101], [0xc121, 0xc121], [0xc140, 0xc140], [0xc155, 0xc155], [0xc415, 0xc415]];
+  ECU.dtcCommon = (w) => COMMON.some(([a, b]) => w >= a && w <= b);
+  ECU.findDtcLists = function (buf, le, opts) {
+    opts = opts || {};
+    const N = buf.length, W = 32, MIN = opts.min || 48;
+    const rd = (o) => (le ? buf[o] | (buf[o + 1] << 8) : (buf[o] << 8) | buf[o + 1]);
+    const letters = (w) => (((w >> 8) & 15) > 9) + (((w >> 4) & 15) > 9) + ((w & 15) > 9);
+    const kind = (w) => (w >>> 14) & 3, digit = (w) => (w >>> 12) & 3;
+    const range = (w) => w !== 0 && w !== 0xffff && (kind(w) === 0 || kind(w) === 3 || (kind(w) === 2 && digit(w) <= 2));
+    const like = (w) => range(w) && !letters(w);                 // a code shown with decimal digits only
+    const good = (w) => w === 0 || like(w);                       // codes like P103A count as the few others allowed
+    const out = [], pieces = [];
+    for (let o = 0; o + 2 * W <= N;) {
+      let fit = 0, codes = 0, rise = 0; const seen = new Set();
+      for (let k = 0; k < W; k++) { const w = rd(o + 2 * k); if (good(w)) fit++; if (like(w)) { codes++; seen.add(w); } if (k && w > rd(o + 2 * k - 2)) rise++; }
+      if (fit < W * 0.85 || codes < W / 3 || seen.size < 6 || rise > W * 0.8) { o += 16; continue; }
+      // grow to both sides while the words keep fitting (up to 3 others in a row are allowed inside)
+      let s = o, e = o + 2 * W, bad = 0;
+      while (s >= 2) { if (good(rd(s - 2))) { bad = 0; s -= 2; } else if (bad < 3 && s >= 4) { bad++; s -= 2; } else break; }
+      bad = 0;
+      while (e + 2 <= N) { if (good(rd(e))) { bad = 0; e += 2; } else if (bad < 3 && e + 4 <= N) { bad++; e += 2; } else break; }
+      while (s < e && !like(rd(s))) s += 2;                    // trim empty slots and others at the ends
+      while (e > s && !like(rd(e - 2))) e -= 2;
+      if ((e - s) / 2 >= 24) pieces.push([s, e]);
+      o = Math.max(e, o + 2 * W);
+    }
+    // pieces a few words apart are one list (codes with hex letters, like P103A, split it); then measure each list
+    pieces.sort((p, q) => p[0] - q[0]);
+    const lists = [];
+    for (const p of pieces) { const l = lists[lists.length - 1]; if (l && p[0] - l[1] <= 64) l[1] = Math.max(l[1], p[1]); else lists.push(p.slice()); }
+    // a list can border on a table of (flag, code) pairs or other words that pass as codes: split there, and where
+    // 64 words in a row hold no close neighbours, then trim the parts
+    const near = (a, b) => a && b && Math.abs(a - b) <= 16, close = (o) => near(rd(o), rd(o + 2));
+    const parts = [];
+    for (const [s0, e0] of lists) {
+      const nw = (e0 - s0) / 2, c = new Uint8Array(nw);
+      for (let k = 0; k + 1 < nw; k++) c[k] = close(s0 + 2 * k) ? 1 : 0;
+      // records of two words (flag, code) repeat every other word; plain other data has no close neighbours at all
+      const c2 = new Uint8Array(nw); for (let k = 0; k + 2 < nw; k++) c2[k] = near(rd(s0 + 2 * k), rd(s0 + 2 * k + 4)) ? 1 : 0;
+      const dead = new Uint8Array(nw); let run = 0, run2 = 0, runL = 0;
+      for (let k = 0; k < nw; k++) {
+        run += c[k] - (k >= 20 ? c[k - 20] : 0); run2 += c2[k] - (k >= 20 ? c2[k - 20] : 0); runL += c[k] - (k >= 64 ? c[k - 64] : 0);
+        if (k >= 19 && !run && run2 >= 6) for (let j = k - 19; j <= k; j++) if (c2[j]) dead[j] = dead[j + 2] = 1;
+        if (k >= 63 && !runL) dead.fill(1, k - 63, k + 1);
+      }
+      let st = -1;
+      for (let k = 0; k <= nw; k++) {
+        if (k < nw && !dead[k]) { if (st < 0) st = k; continue; }
+        if (st >= 0) { let a2 = s0 + 2 * st, b2 = s0 + 2 * k; while (a2 < b2 && !like(rd(a2))) a2 += 2; while (b2 > a2 && !like(rd(b2 - 2))) b2 -= 2; if (b2 > a2) parts.push([a2, b2]); st = -1; }
+      }
+    }
+    lists.length = 0; lists.push(...parts);
+    for (const [s, e] of lists) {
+      const n = (e - s) / 2;
+      if (n >= MIN) {
+        let z = 0, c = 0, rep = 0, small = 0, eqN = 0, steps = 0, common = 0; const vs = new Set(); let prev = null;
+        for (let k = 0; k < n; k++) {
+          const w = rd(s + 2 * k); if (!w) { z++; continue; }
+          if (range(w) && letters(w) <= 1) { c++; if (vs.has(w)) rep++; else if (ECU.dtcCommon(w)) common++; vs.add(w); }
+          if (prev != null) { steps++; const d = Math.abs(w - prev); if (d === 0) eqN++; else if (d <= 16) small++; }
+          prev = w;
+        }
+        // measured on Bosch DFES_DTCO tables: neighbours are the same code or a close one (P0401 next to P0402,
+        // several checks storing one code) in about half of the steps; other words that pass as codes do so in a few
+        const variety = vs.size / Math.max(1, c), adj = steps ? (small + eqN) / steps : 0;
+        const score = (c / n) * Math.min(1, adj / 0.4);
+        // rank (measured on 162 Bosch files): many different codes, enough of the common ones but not mostly those
+        // (a real list holds many maker codes too), not mostly empty
+        const rank = Math.min(vs.size, 200) * score * Math.min(1, common / 15) * Math.max(0.1, 1 - Math.max(0, common / vs.size - 0.22) * 4) *
+          Math.max(0.3, 1 - Math.max(0, z / n - 0.3) * 2);
+        if (vs.size >= 20 && variety >= 0.08 && adj >= 0.15 && common >= 3 && score >= (opts.minScore || 0.3)) out.push({ at: s, n, score: +score.toFixed(3), rank: +rank.toFixed(2), zero: z, codes: vs.size, common });
+      }
+    }
+    return out.sort((p, q) => q.rank - p.rank);
+  };
+
   /* ---------- maps found from the calls of lookup routines (TriCore, PowerPC) ---------- */
   // Shape checks on file offsets, for both byte orders: a stand-alone axis [n][points] and a map that starts with
   // its counts ([n][X] for a curve, [nx][ny][X][Y] for a map), counts and points 8 or 16 bit.

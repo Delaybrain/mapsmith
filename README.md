@@ -35,6 +35,7 @@ Runs in your browser. Your files are read by the page itself and never uploaded.
 - **Reads the program code** (PowerPC incl. VLE, TriCore and C167): follow jumps and calls, see which code uses a map and which input it is looked up with, name functions.
 - **Puts logs on the maps**: where the engine really ran, which limiter was active, full-throttle pulls with an estimated power curve.
 - **Edits safely**: view-only by default, undo / redo, copies of a map edited together, a check before saving (large changes, axes that stop rising, values above a limit in the code), a new file every time.
+- **Fault codes**: shows the list of codes the ECU stores, from a label pack or found in the file by pattern, and which entries differ from a stock file B; entries can be put back. Codes of emission controls are never switched off.
 - **Compares** two files or many versions of one ECU, and keeps your changes as recipes that can be applied to another software version.
 - **Connector for Claude**: the same tools for Claude Desktop or Claude Code. For Claude Desktop download `mapsmith.mcpb` from the [latest release](https://github.com/Delaybrain/mapsmith/releases/latest) and double-click it; setup for Claude Code in [docs/explorer/mcp](docs/explorer/mcp/).
 

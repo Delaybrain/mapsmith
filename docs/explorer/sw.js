@@ -1,7 +1,7 @@
 // Service worker of Mapsmith: keeps the app files so it opens offline.
 // Network first, so a new version arrives as soon as you are online; ECU files are never cached
 // (they are read by the page itself and never fetched).
-const CACHE = 'mapsmith-1.3.0';
+const CACHE = 'mapsmith-1.4.0';
 const FILES = ['./', './index.html', './core.js', './ppc.js', './tricore.js', './c167.js', './vle.js', './ecu-ui.css', './ecu-ui-r2.css', './ecu-ui-r3.css', './ecu-ui-r4.css', './ecu-ui-r5.css', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 const OPTIONAL = ['./labels/local.js'];
 self.addEventListener('install', (e) => {

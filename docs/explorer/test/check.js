@@ -328,5 +328,18 @@ ok(ECU.dtcText(0x0404) === 'P0404' && ECU.dtcText(0xC105) === 'U0105' && ECU.dtc
 ok(ECU.dtcEmission(0x0404) && ECU.dtcEmission(0x1000) && ECU.dtcEmission(0x2002) && ECU.dtcEmission(0x0420), 'EGR, readiness, particulate filter and catalyst codes count as emission-related');
 ok(!ECU.dtcEmission(0x0335) && !ECU.dtcEmission(0x0190) && !ECU.dtcEmission(0xC105) && !ECU.dtcEmission(0), 'sensor, rail and network codes do not');
 
+{
+  // fault code list found by pattern: a made-up list of 200 entries among random calibration words
+  let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+  const buf = new Uint8Array(0x8000); for (let i = 0; i < buf.length; i++) buf[i] = Math.floor(rnd() * 256);
+  const pool = [0x0100, 0x0101, 0x0102, 0x0105, 0x0110, 0x0115, 0x0190, 0x0191, 0x0201, 0x0202, 0x0234, 0x0263, 0x0335, 0x0340, 0x0380, 0x0401, 0x0402, 0x0480, 0x0500, 0x0560, 0x0562, 0x0600, 0x0606, 0x0627, 0x0642, 0x0650, 0x0685,
+    0x1193, 0x1211, 0x1288, 0x1576, 0x1609, 0x2015, 0x2279, 0x2146, 0xc001, 0xc100, 0xc121, 0xc155, 0xc415, 0xd017, 0x0087, 0x0088, 0x0089, 0x0093, 0x0237, 0x0238, 0x0299, 0x0045, 0x0046];
+  const at = 0x3000, L = [];
+  for (let k = 0; k < 200; k++) { const w = k % 9 === 4 ? 0 : k && rnd() < 0.4 ? L[k - 1] || pool[0] : pool[Math.floor(rnd() * pool.length)]; L.push(w); buf[at + 2 * k] = w & 255; buf[at + 2 * k + 1] = w >> 8; }
+  const F = ECU.findDtcLists(buf, true);
+  ok(F.length >= 1 && Math.abs(F[0].at - at) <= 8 && Math.abs(F[0].n - 200) <= 8, 'fault code list found by pattern (' + (F[0] ? ECU.hex(F[0].at) + ' n' + F[0].n : 'none') + ')');
+  ok(ECU.findDtcLists(buf.slice(0, 0x2000), true).length === 0, 'no fault code list in random data');
+}
+
 console.log(fails ? fails + ' FAILED' : 'all checks passed');
 process.exit(fails ? 1 : 0);
