@@ -18,7 +18,7 @@ const TC = require('../tricore.js');
 const C167 = require('../c167.js');
 const VLE = require('../vle.js');
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const log = (...a) => process.stderr.write('[mapsmith] ' + a.join(' ') + '\n');   // stdout is reserved for the protocol
 
 // ------------------------------------------------------------------ label packs (labels/*.js)
@@ -164,7 +164,7 @@ function guessChannel(L, which, m) {
   const find = (re) => L.chans.find((c) => re.test(c.name)) || null;
   if (/rpm/i.test(unit) || /engine speed/.test(hint)) return find(/^rpm$|engine speed|drehzahl|motordrehzahl|\brpm\b/i);
   if (/fuel quantity/i.test(unit)) return find(/map units|fuel|menge/i);
-  if (/MAP|boost/i.test(unit)) return find(/^MAP boost|boost|ladedruck|manifold/i);
+  if (/MAP|boost/i.test(unit)) return find(/^MAP boost \(OBD\)/) || find(/^MAP boost|boost|ladedruck|manifold/i);
   if (/air mass/i.test(unit)) return find(/Air per stroke \/ 6/);
   if (/K x 10/i.test(unit) || /K x 10/.test(hint)) return find(/K x 10/);
   return null;
@@ -327,7 +327,7 @@ tool('open_log', 'Open a drive log (FORScan .fsl or CSV from FORScan, VCDS and o
     const L = /\.fsl$/i.test(p) ? ECU.parseFsl(new Uint8Array(buf)) : ECU.parseCsv(buf.toString('utf8'));
     L.name = path.basename(p); S.logs.push(L); S.li = S.logs.length - 1;
     const rng = (c) => { let lo = Infinity, hi = -Infinity; for (const v of c.vals) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } return lo === Infinity ? 'no values' : fmt(lo, Math.abs(hi) < 100 ? 1 : 0) + '..' + fmt(hi, Math.abs(hi) < 100 ? 1 : 0); };
-    return 'Log ' + L.name + ': ' + L.n + ' samples, ' + L.t[L.n - 1].toFixed(1) + ' s.\nChannels:\n' + L.chans.map((c) => '- ' + c.name + (c.unit ? ' [' + c.unit + ']' : '') + ': ' + rng(c)).join('\n');
+    return 'Log ' + L.name + ': ' + L.n + ' samples, ' + L.t[L.n - 1].toFixed(1) + ' s.\nChannels:\n' + L.chans.map((c) => '- ' + c.name + (c.unit ? ' [' + c.unit + ']' : '') + ': ' + rng(c) + (c.note ? ' (' + c.note + ')' : '')).join('\n');
   });
 
 tool('log_series', 'Read logged channels over time, thinned to at most `rows` rows (min/max kept per step so peaks stay visible). Use time_from/time_to to zoom into a pull or tip-in.',
@@ -372,7 +372,7 @@ tool('log_on_map', 'Put the open log on a map: where the engine ran (samples per
     return out.join('\n');
   });
 
-tool('find_limiters', 'Which maps does a logged value follow? Compares a logged channel (e.g. injected quantity, torque request, boost target) with every map whose axes can be fed from the log, and ranks the maps by the share of samples where the logged value equals the map value within 3%. Several maps close together usually mean the ECU takes the lowest of several limiters.',
+tool('find_limiters', 'Which maps does a logged value follow? Compares a logged channel (e.g. injected quantity, torque request, boost target) with every map whose axes can be fed from the log (and maps with one value in every cell, fixed caps), and ranks the maps by the share of samples where the logged value equals the map value within 3%. Then takes the maps the logged value stays under as the set of limiters and checks the lowest of them per sample: how often it matches, the median logged / lowest, and which limiter is the lowest how often.',
   { channel: str('Logged channel to explain'), filter_channel: str('Only samples where this channel ...'), filter_op: { type: 'string', enum: ['>=', '<='] }, filter_value: num('... is >= or <= this value'), time_from: num('Seconds'), time_to: num('Seconds') }, ['channel'],
   (a) => {
     const L = curLog(); if (!L) throw new Error('Open a log first (open_log).');
@@ -380,21 +380,14 @@ tool('find_limiters', 'Which maps does a logged value follow? Compares a logged 
     const ch = chan(L, a.channel); if (!ch) throw new Error('No log channel "' + a.channel + '".');
     const f = filterFn(L, a), [i0, i1] = window_(L, a), idx = [];
     for (let k = i0; k <= i1; k++) if (f.pass(k) && isFinite(ch.vals[k]) && Math.abs(ch.vals[k]) > 1e-9) idx.push(k);
-    const step = Math.max(1, Math.floor(idx.length / 3000)), res = []; let checked = 0;
-    for (const m of S.maps) {
-      if (m.nx < 2) continue;
-      const cx = guessChannel(L, 'x', m), cy = m.ny > 1 ? guessChannel(L, 'y', m) : null;
-      if (!cx || (m.ny > 1 && !cy)) continue;
-      const ax = axis(m, 'x').vals, ay = m.ny > 1 ? axis(m, 'y').vals : [0];
-      if (!increasing(ax) || (m.ny > 1 && !increasing(ay))) continue;
-      checked++;
-      const z = vals(S.A.work, m); let n = 0, hit = 0;
-      for (let t = 0; t < idx.length; t += step) { const k = idx[t]; if (!isFinite(cx.vals[k]) || (cy && !isFinite(cy.vals[k]))) continue; const v = ECU.interpAt(z, m.nx, m.ny, ECU.axisPos(ax, cx.vals[k]), cy ? ECU.axisPos(ay, cy.vals[k]) : 0); n++; if (Math.abs(v - ch.vals[k]) <= 0.03 * Math.abs(ch.vals[k])) hit++; }
-      if (n && hit) res.push({ m, share: hit / n, n });
-    }
-    res.sort((p, q) => q.share - p.share);
-    return ch.name + ', ' + f.text + ', ' + idx.length + ' samples. ' + checked + ' of ' + S.maps.length + ' maps could be checked (axes matched to log channels; raw map values are compared).\n' +
-      (res.length ? res.slice(0, 15).map((r) => Math.round(r.share * 100) + '% ' + title(r.m) + ' (' + r.m.nx + 'x' + r.m.ny + ', ' + ECU.hex(r.m.Z) + ')').join('\n') : 'No map matched.');
+    const r = ECU.findLimiters({ maps: S.maps, z: (m) => vals(S.A.work, m), axis: (m, w) => axis(m, w).vals, chan: (m, w) => { const c = guessChannel(L, w, m); return c ? c.vals : null; }, ch: ch.vals, idx });
+    const pct = (x) => Math.round(x * 100) + '%', set = r.set;
+    const row = (x) => pct(x.share) + ' ' + title(x.m) + ' (' + x.m.nx + 'x' + x.m.ny + ', ' + ECU.hex(x.m.Z) + ')' + (x.cap != null ? ' - fixed cap, every cell ' + x.cap : '') + (x.above > 0.03 ? ', logged value above it in ' + pct(x.above) + (x.share >= 0.2 && x.above <= 0.3 ? '' : ' (not a limit for it)') : '');
+    return ch.name + ', ' + f.text + ', ' + idx.length + ' samples. ' + r.checked + ' of ' + S.maps.length + ' maps could be checked (axes matched to log channels, or one value in every cell; raw map values are compared).\n' +
+      (r.list.length ? r.list.slice(0, 15).map(row).join('\n') : 'No map matched.') +
+      (set.size ? '\n\nLowest of ' + set.size + ' limiters (maps the logged value stays under): matches in ' + pct(set.share) + ' of ' + set.n + ' samples, median logged / lowest = ' + set.ratio.toFixed(3) +
+        (set.ratio > 1.05 ? ' (above 1: something else lets more through, or a channel is scaled differently)' : set.ratio < 0.95 ? ' (below 1: another limiter not checked here acts, e.g. one whose axes are not in the log)' : '') +
+        '.\nWhich one is the lowest when it matches: ' + set.active.slice(0, 8).map((x) => title(x.m) + ' ' + pct(x.share)).join(', ') + '.' : '');
   });
 
 tool('edit_map', 'Change cells of a map in the working copy of file A (never the file on disk). Known copies of the map from the label pack are written too. Use save_ecu_file to write the result to a NEW file. Values are in the map\'s display unit unless raw=true.',
@@ -499,17 +492,48 @@ function lookups() {
   if (S.le || S.calOnly || !ent.size) return S.lk;
   const r = PPC.lookupCalls(S.A.orig, { base: 0, sda: sdaOf(0), isEntry: (a) => ent.has(a) });
   S.lk.fns = r.fns;
-  r.calls.forEach((k) => { const m = ent.get(k.entry); if (!S.lk.byMap.has(m.id)) S.lk.byMap.set(m.id, []); S.lk.byMap.get(m.id).push({ pc: k.pc, fn: k.fn, x: k.x && k.x.k === 'ram' ? k.x.a : null, y: m.ny > 1 && k.y && k.y.k === 'ram' ? k.y.a : null }); });
+  r.calls.forEach((k) => { const m = ent.get(k.entry); if (!S.lk.byMap.has(m.id)) S.lk.byMap.set(m.id, []); S.lk.byMap.get(m.id).push({ pc: k.pc, fn: k.fn, alt: k.alt || 0, x: k.x && k.x.k === 'ram' ? k.x.a : null, y: m.ny > 1 && k.y && k.y.k === 'ram' ? k.y.a : null }); });
   return S.lk;
 }
 function inputName(a) {
   const pin = (S.packUsed && S.packUsed.mode === 'address' && S.packUsed.pack.inputs) || {}, k = Object.keys(pin).find((x) => x.toLowerCase() === ECU.hex(a).toLowerCase());
   return (k ? pin[k] + ' ' : '') + 'RAM ' + ECU.hex(a);
 }
+// a label's axis names against the inputs the code passes, followed back through the RAM copies (named by the label pack)
+function axisChecks(m, x) {
+  const L = label(m), pin = (S.packUsed && S.packUsed.mode === 'address' && S.packUsed.pack.inputs) || {};
+  const named = (a) => { const k = Object.keys(pin).find((q) => q.toLowerCase() === ECU.hex(a).toLowerCase()); return k ? pin[k] : null; };
+  if (!S.orig || S.orig.buf !== S.A.orig) S.orig = { buf: S.A.orig, f: PPC.ramOrigins(S.A.orig, { base: 0, sda: sdaOf(0) }) };
+  const chain = (a) => [{ a, depth: 0, name: named(a) }].concat(S.orig.f(a, 4).map((o) => ({ a: o.a, depth: o.depth, name: named(o.a) })));
+  return [['X', L.xu, x.x], ['Y', m.ny > 1 ? L.yu : null, x.y]].map(([w, u, a]) => { const t = u && a != null ? ECU.axisCheck(u, chain(a)) : null; return t ? w + ': ' + t + ' (label axis "' + u + '")' : null; }).filter(Boolean);
+}
 function lookupLines(m) {
   const ls = m.src === 'delphi' ? lookups().byMap.get(m.id) || [] : [];
-  return ls.map((x) => 'Looked up at ' + ECU.hex(x.pc) + ' (lookup ' + ECU.hex(x.fn) + '): X <- ' + (x.x != null ? inputName(x.x) : 'computed') + (m.ny > 1 ? ', Y <- ' + (x.y != null ? inputName(x.y) : 'computed') : ''));
+  return ls.map((x) => { const ck = axisChecks(m, x); return 'Looked up at ' + ECU.hex(x.pc) + ' (lookup ' + ECU.hex(x.fn) + '): X <- ' + (x.x != null ? inputName(x.x) : 'computed') + (m.ny > 1 ? ', Y <- ' + (x.y != null ? inputName(x.y) : 'computed') : '') + (x.alt > 1 ? ' (one of ' + x.alt + ' maps, picked by a branch before the call)' : x.alt ? ' (the entry is set on another path)' : '') + (ck.length ? '. CHECK THE LABEL: ' + ck.join('; ') : ''); });
 }
+tool('list_lookups', 'List every map lookup call in a range of the program code (or all), with the map each call reads, its X / Y inputs, and two checks: calls whose map could not be found (the directory entry is set some other way) and labels whose axis name does not match the input the code passes (e.g. an axis called temperature that is fed boost pressure). Delphi PowerPC files.',
+  { code_from: str('From this code address (hex), default all'), code_to: str('... to this address (hex)'), problems_only: bool('Only calls with a problem') }, [],
+  (a) => {
+    if (!S.A) throw new Error('Open an ECU file first.');
+    const lk = lookups(); if (!lk.fns.length) return 'No map lookup routines found (only Delphi PowerPC files are read this way).';
+    const lo = a.code_from != null ? addrOf(a.code_from) : 0, hi = a.code_to != null ? addrOf(a.code_to) : Infinity;
+    const byPc = new Map(); for (const m of S.maps) for (const x of lk.byMap.get(m.id) || []) { if (!byPc.has(x.pc)) byPc.set(x.pc, []); byPc.get(x.pc).push({ m, x }); }
+    const fnSet = new Set(lk.fns.map((f) => f.fn)), rows = []; let nCalls = 0, nOpen = 0, nAxis = 0;
+    for (let o = 0; o + 4 <= S.A.orig.length; o += 4) {
+      const w = ((S.A.orig[o] << 24) | (S.A.orig[o + 1] << 16) | (S.A.orig[o + 2] << 8) | S.A.orig[o + 3]) >>> 0;
+      if ((w >>> 26) !== 18 || !(w & 1) || o < lo || o > hi) continue;
+      let li = w & 0x3fffffc; if (li & 0x2000000) li -= 0x4000000; const t = ((w & 2) ? li : o + li) >>> 0;
+      if (!fnSet.has(t)) continue;
+      nCalls++;
+      const hits = byPc.get(o) || [];
+      if (!hits.length) { nOpen++; rows.push(ECU.hex(o) + '  lookup ' + ECU.hex(t) + ': MAP NOT FOUND (the directory entry reaches r3 some other way; disassemble around it)'); continue; }
+      const ck = hits.flatMap((h) => axisChecks(h.m, h.x).map((c) => title(h.m) + ' ' + c)); if (ck.length) nAxis++;
+      if (a.problems_only && !ck.length) continue;
+      const x = hits[0].x, two = hits.some((h) => h.m.ny > 1);
+      rows.push(ECU.hex(o) + '  ' + hits.map((h) => title(h.m)).join(' / ') + (hits.length > 1 ? ' (one of ' + hits.length + ', picked by a branch before the call)' : '') + '  X <- ' + (x.x != null ? inputName(x.x) : 'computed') + (two ? ', Y <- ' + (x.y != null ? inputName(x.y) : 'computed') : '') + (ck.length ? '\n    CHECK THE LABEL: ' + ck.join('; ') : ''));
+    }
+    return nCalls + ' lookup calls' + (lo || hi !== Infinity ? ' in ' + ECU.hex(lo) + '..' + (hi === Infinity ? 'end' : ECU.hex(hi)) : '') + ': ' + nOpen + ' with the map not found, ' + nAxis + ' with an axis name that does not fit the input.\n' + (rows.join('\n') || 'None with a problem.');
+  });
 tool('who_reads', 'Find the code that reads, writes or takes the address of a calibration value or map (PowerPC or TriCore). Use it to see how the ECU uses a table: clamps, scaling, checksum routines. Give an address or a map.',
   { target: str('Address (hex) or map number / name'), bytes: num('Width of the target range in bytes; default 2 for an address, the whole map for a map'), base: str('Memory address of file offset 0, hex, default 0'), code_from: str('Search code only from this address (hex)'), code_to: str('... to this address (hex)'), context: num('Instructions shown around each hit, default 3') }, ['target'],
   (a) => {

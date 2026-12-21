@@ -1965,6 +1965,28 @@
     '0x8d38be76': [{ name: 'ECT coolant', unit: 'C', f: (v) => v - 40 }],
     '0xfd78dfb5': [{ name: 'FRT fuel temperature', unit: 'C', f: (v) => v - 40 }],
     '0x81dad315': [{ name: 'FRP rail pressure', unit: 'bar', f: (v) => v / 10 }],
+    // OBD PID 0x0B (MAP, 1 byte): computed by the ECU with its own sensor calibration, so right with another sensor too,
+    // but it starts again at 0 above 255 kPa (ECU.unwrapByte puts that back)
+    '0x69ff7da': [{ name: 'MAP boost (OBD)', unit: 'kPa abs', f: (v) => v, wrap: 1 }],
+  };
+
+  // A 1-byte channel (0-255) that went over 255 starts again at 0. FORScan fills the samples between two readings with a
+  // straight line, so a wrap shows as a straight dip from above 200 down to the wrapped reading and back up. The low
+  // point is the real reading + 256; the dip is drawn again as a line through it. Returns the number of dips fixed.
+  ECU.unwrapByte = function (v) {
+    const n = v.length; let fixed = 0;
+    for (let k = 1; k + 1 < n; k++) {
+      if (!(v[k] < 96 && v[k] <= v[k - 1] && v[k] <= v[k + 1])) continue;
+      let s = k, e = k;
+      while (s > 0 && v[s - 1] > v[s]) s--;
+      while (e + 1 < n && v[e + 1] > v[e]) e++;
+      if (!(v[s] > 200 && v[e] > 200 && e - s <= 80 && v[s] - v[k] > 120 && v[e] - v[k] > 120)) continue;
+      const low = v[k] + 256;
+      for (let j = s + 1; j < k; j++) v[j] = v[s] + (low - v[s]) * (j - s) / (k - s);
+      for (let j = k + 1; j < e; j++) v[j] = low + (v[e] - low) * (j - k) / (e - k);
+      v[k] = low; fixed++; k = e;
+    }
+    return fixed;
   };
 
   // FORScan live log (.fsl version 3): header at 0x30, records from 0x4A as [channels x i32][u32 ms],
@@ -1989,7 +2011,10 @@
       const po = poff + 54 + 12 * c;
       if (po + 6 <= buf.length) hash = '0x' + dv.getUint32(po, true).toString(16);
       const known = hash && ECU.FORSCAN_KNOWN[hash];
-      if (known) for (const k of known) chans.push({ key: hash + ':' + k.name, name: k.name, unit: k.unit, vals: raw[c].map(k.f) });
+      if (known) for (const k of known) {
+        const vals = raw[c].map(k.f), fixed = k.wrap ? ECU.unwrapByte(vals) : 0;
+        chans.push({ key: hash + ':' + k.name, name: k.name, unit: k.unit, vals, note: fixed ? fixed + ' readings above 255 kPa put back (the 1-byte value had started again at 0)' : undefined });
+      }
       else chans.push({ key: hash || 'ch' + c, name: 'Channel ' + (c + 1) + (hash ? ' (' + hash + ')' : ''), unit: 'raw', vals: raw[c] });
     }
     // derived: air per stroke (4 cylinders, 2 intake strokes per revolution) when RPM and MAF exist
@@ -2039,9 +2064,90 @@
       if (tc >= 0 && (/^(time|zeit)|stamp/i.test(head[c] || '') || /stamp/i.test(unitRow[c] || ''))) continue;
       if (cols[c].every((x) => isNaN(x))) continue;
       const a = cols[c]; let last = NaN; for (let k = 0; k < n; k++) { if (isNaN(a[k])) a[k] = last; else last = a[k]; }
-      chans.push({ key: 'c' + c + ':' + head[c], name: head[c] || 'Column ' + (c + 1), unit: (unitRow[c] && !isFinite(num(unitRow[c]))) ? unitRow[c] : '', vals: a });
+      // a boost channel from the 1-byte OBD MAP PID starts again at 0 above 255 kPa
+      let fixed = 0;
+      if (/\bMAP\b|boost|lade|manifold/i.test(head[c] || '')) { let mx = -Infinity, mn = Infinity; for (const x of a) if (!isNaN(x)) { if (x > mx) mx = x; if (x < mn) mn = x; } if (mn >= 0 && mx <= 255) fixed = ECU.unwrapByte(a); }
+      chans.push({ key: 'c' + c + ':' + head[c], name: head[c] || 'Column ' + (c + 1), unit: (unitRow[c] && !isFinite(num(unitRow[c]))) ? unitRow[c] : '', vals: a, note: fixed ? fixed + ' readings above 255 put back (1-byte value started again at 0)' : undefined });
     }
     return { t, chans, n };
+  };
+
+  // Which maps does a logged value follow, and which set of limiters explains it? An ECU takes the lowest of several
+  // limiters, so a map is a limiter when the logged value is never above it; the lowest of all such maps should then
+  // match the logged value. Maps with one value in every cell are fixed caps and need no log channels for their axes.
+  //   o = { maps, z(m) -> raw values, axis(m, 'x'|'y') -> axis values, chan(m, 'x'|'y') -> log channel values or null,
+  //         ch: logged values, idx: sample indices }
+  // Returns { list: [{ m, share, n, above, cap }] best first, checked, set: { share, ratio, n, active: [{ m, share }] } }.
+  ECU.findLimiters = function (o) {
+    const { ch } = o, step = Math.max(1, Math.floor(o.idx.length / 3000)), idx = o.idx.filter((k, t) => t % step === 0);
+    const inc = (a) => a.every((v, i) => i === 0 || v > a[i - 1]);
+    const list = []; let checked = 0;
+    for (const m of o.maps) {
+      if (m.nx < 2 && m.ny < 2) continue;
+      const z = o.z(m); let at = null, cap = null;
+      if (z.length >= 4 && z[0] > 0 && z.every((v) => v === z[0])) { cap = z[0]; at = () => cap; }
+      else {
+        if (m.nx < 2) continue;
+        const cx = o.chan(m, 'x'), cy = m.ny > 1 ? o.chan(m, 'y') : null;
+        if (!cx || (m.ny > 1 && !cy)) continue;
+        const ax = o.axis(m, 'x'), ay = m.ny > 1 ? o.axis(m, 'y') : [0];
+        if (!inc(ax) || (m.ny > 1 && !inc(ay))) continue;
+        at = (k) => (!isFinite(cx[k]) || (cy && !isFinite(cy[k])) ? NaN : ECU.interpAt(z, m.nx, m.ny, ECU.axisPos(ax, cx[k]), cy ? ECU.axisPos(ay, cy[k]) : 0));
+      }
+      checked++;
+      let n = 0, hit = 0, above = 0;
+      for (const k of idx) { const v = at(k), y = ch[k]; if (!isFinite(v)) continue; n++; if (Math.abs(v - y) <= 0.03 * Math.abs(y)) hit++; else if (y > v) above++; }
+      if (n && (hit || cap != null)) list.push({ m, share: hit / n, n, above: above / n, cap, at });
+    }
+    list.sort((p, q) => q.share - p.share);
+    // the limiter set: maps the logged value stays under (at most 3 % of samples above) that it touches at all; a map it
+    // follows often may be passed now and then (axes from derived or slow channels, e.g. air mass from MAF)
+    const lims = list.filter((x) => (x.above <= 0.03 && (x.share >= 0.02 || x.cap != null)) || (x.share >= 0.2 && x.above <= 0.3)).slice(0, 20);
+    const act = new Map(), ratios = []; let n = 0, hit = 0;
+    for (const k of idx) {
+      const y = ch[k]; let lo = Infinity, who = null;
+      for (const l of lims) { const v = l.at(k); if (isFinite(v) && v < lo) { lo = v; who = l; } }
+      if (!(lo > 0) || lo === Infinity) continue;
+      n++; ratios.push(y / lo);
+      if (Math.abs(lo - y) <= 0.03 * Math.abs(y)) { hit++; act.set(who, (act.get(who) || 0) + 1); }
+    }
+    ratios.sort((p, q) => p - q);
+    const set = { n, share: n ? hit / n : 0, ratio: n ? ratios[Math.floor(n / 2)] : NaN, size: lims.length,
+      active: [...act].sort((p, q) => q[1] - p[1]).map(([l, c]) => ({ m: l.m, share: c / n, cap: l.cap })) };
+    for (const x of list) delete x.at;
+    return { list: list.filter((x) => x.share > 0), checked, set };
+  };
+
+  // What a name of an axis or a RAM input is about, for checking a label's axis against the input the code passes.
+  // Returns 'temperature' | 'pressure' | 'rpm' | 'gear' | 'pedal' | 'air' | 'fuel' | 'speed' | null.
+  ECU.axisTopic = function (t) {
+    t = String(t || '').toLowerCase().split(/\s+for\s+/)[0];          // "fuel quantity for rail pressure" is about fuel
+    if (!t || /unclear|unknown|input 0x|computed|\braw\)?$/.test(t) && !/temperat|pressure|rpm|gear|pedal|air|fuel|speed|kpa|bar\b/.test(t)) return null;
+    if (/temperat|°c|\bk x 10\b|\bkelvin\b|\bect\b|\biat\b/.test(t)) return 'temperature';
+    if (/pressure|\bkpa\b|\bmap\b|boost|\bbar\b|\bhpa\b|mbar/.test(t)) return 'pressure';
+    if (/\brpm\b|engine speed|drehzahl/.test(t)) return 'rpm';
+    if (/\bgear\b|gang/.test(t)) return 'gear';
+    if (/pedal|accelerator|\bapp\b/.test(t)) return 'pedal';
+    if (/air mass|\bmaf\b|air per stroke|luftmasse/.test(t)) return 'air';
+    if (/fuel|quantity|menge|injection/.test(t)) return 'fuel';
+    if (/vehicle speed|km\/h|\bvss\b/.test(t)) return 'speed';
+    return null;
+  };
+  // A label's axis against the input the code passes: a message when they are about different things, else null.
+  ECU.axisMismatch = function (axisName, inputName) {
+    const a = ECU.axisTopic(axisName), b = ECU.axisTopic(inputName);
+    return a && b && a !== b ? 'the label calls this axis ' + a + ', but the code passes ' + b : null;
+  };
+  // The same along the chain the input is copied from: chain = [{ a, name, depth }] (depth 0 = the input itself). The
+  // chain holds plain copies, so every named variable on it should be about the same thing; the first one that is not
+  // gives the message (a variable named like the label but filled from something else is caught too).
+  ECU.axisCheck = function (axisName, chain) {
+    const k = ECU.axisTopic(axisName); if (!k) return null;
+    for (const c of chain) {
+      const b = c.name ? ECU.axisTopic(c.name) : null;
+      if (b && b !== k) return 'the label calls this axis ' + k + ', but the code ' + (c.depth ? 'fills the input (RAM ' + ECU.hex(chain[0].a) + ') from ' : 'passes ') + c.name + ' (RAM ' + ECU.hex(c.a) + ')';
+    }
+    return null;
   };
 
   // fractional position of x on an increasing axis (clamped)

@@ -1003,7 +1003,8 @@ async function loadLog(file, bytes) {
     S.logs.push(L); S.ov.li = S.logs.length - 1; S.ov.cur = 0; S.ov.win = null; S.ovMap = {};
     S.panel = 'log';
     S.ov.fc = null;
-    toast('Log loaded: ' + L.name + ' (' + fmtInt(L.n) + ' samples, ' + Math.round(L.t[L.n - 1]) + ' s)');
+    const notes = L.chans.filter((c) => c.note).map((c) => c.name + ': ' + c.note);
+    toast('Log loaded: ' + L.name + ' (' + fmtInt(L.n) + ' samples, ' + Math.round(L.t[L.n - 1]) + ' s)' + (notes.length ? '. ' + notes.join('; ') : ''));
     logSlot();
     renderStatus(); if (S.A) renderView();
   } catch (e) { alert('Could not read the log: ' + e.message); }
@@ -1018,7 +1019,8 @@ function guessChannel(L, which, m) {
   if (/rpm/i.test(unit) || /engine speed/.test(hint)) return find(/^rpm$|engine speed|drehzahl|motordrehzahl|\brpm\b/i);
   if (/load/i.test(unit) || /load/.test(hint)) return find(/\bload\b|\blast\b|\brl\b|füllung|fuellung/i);
   if (/fuel quantity/i.test(unit)) return find(/map units|fuel|menge/i);
-  if (/MAP|boost/i.test(unit)) return find(/^MAP boost|boost|ladedruck|manifold/i);
+  // the OBD value comes from the ECU's own sensor calibration, so it is right with another sensor too
+  if (/MAP|boost/i.test(unit)) return find(/^MAP boost \(OBD\)/) || find(/^MAP boost|boost|ladedruck|manifold/i);
   if (/air mass/i.test(unit)) return find(/Air per stroke \/ 6/);
   if (/K x 10/i.test(unit) || /K x 10/.test(hint)) return find(/K x 10/);
   return null;
@@ -1028,7 +1030,7 @@ function winIdx(L) {
   const find = (t) => { let lo = 0, hi = L.n - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (L.t[mid] < t) lo = mid + 1; else hi = mid; } return lo; };
   return [find(S.ov.win[0]), Math.max(find(S.ov.win[0]), find(S.ov.win[1]))];
 }
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 function setEdit(on) {
   S.editOn = !!on;
   $('btnEdit').setAttribute('aria-pressed', String(S.editOn));
@@ -1225,27 +1227,9 @@ function findActiveMaps(chKey) {
   const [i0, i1] = winIdx(L);
   const idx = [];
   for (let k = i0; k <= i1; k++) if (fpass(fc, k) && isFinite(ch.vals[k]) && Math.abs(ch.vals[k]) > 1e-9) idx.push(k);
-  const step = Math.max(1, Math.floor(idx.length / 3000));
-  const out = [];
-  let checked = 0;
-  for (const m of S.maps) {
-    if (m.nx < 2) continue;
-    const xc = guessChannel(L, 'x', m), yc = m.ny > 1 ? guessChannel(L, 'y', m) : null;
-    const cx = xc && L.chans.find((c) => c.key === xc), cy = yc && L.chans.find((c) => c.key === yc);
-    if (!cx || (m.ny > 1 && !cy)) continue;
-    const ax = axisInfo(m, 'x').vals, ay = m.ny > 1 ? axisInfo(m, 'y').vals : [0];
-    if (!increasing(ax) || (m.ny > 1 && !increasing(ay))) continue;
-    checked++;
-    const z = values(S.A.work, m);
-    let n = 0, hit = 0;
-    for (let t = 0; t < idx.length; t += step) {
-      const k = idx[t]; if (!isFinite(cx.vals[k]) || (cy && !isFinite(cy.vals[k]))) continue;
-      const v = ECU.interpAt(z, m.nx, m.ny, ECU.axisPos(ax, cx.vals[k]), cy ? ECU.axisPos(ay, cy.vals[k]) : 0);
-      n++; if (Math.abs(v - ch.vals[k]) <= 0.03 * Math.abs(ch.vals[k])) hit++;
-    }
-    if (n && hit) out.push({ m, share: hit / n, n });
-  }
-  return { list: out.sort((a, b) => b.share - a.share).slice(0, 12), checked, total: idx.length };
+  const chanOf = (m, w) => { const k = guessChannel(L, w, m), c = k && L.chans.find((x) => x.key === k); return c ? c.vals : null; };
+  const r = ECU.findLimiters({ maps: S.maps, z: (m) => values(S.A.work, m), axis: (m, w) => axisInfo(m, w).vals, chan: chanOf, ch: ch.vals, idx });
+  return { list: r.list.slice(0, 12), checked: r.checked, total: idx.length, set: r.set };
 }
 function renderOvChart(m, ov) {
   const el = $('ovChart'); if (!el) return;
@@ -1401,11 +1385,19 @@ function renderFound() {
     shown.map((x) => {
       const p = Math.round(x.share * 100), [w, c] = verdict(p), open = cur && x.m.id === cur.id;
       return '<button type="button" class="finder__row" data-open="' + x.m.id + '" aria-current="' + !!open + '"><span style="display:flex;flex-direction:column;min-width:0"><span class="finder__name" title="' + esc(mapTitle(x.m)) + '">' + esc(mapTitle(x.m)) + '</span><span class="finder__meta">' +
-        x.m.nx + (x.m.ny > 1 ? ' × ' + x.m.ny : '') + ' · ' + ECU.hex(x.m.Z) + (open ? ' · open' : '') + '</span></span><span class="finder__pct">' + p + ' %</span>' +
+        x.m.nx + (x.m.ny > 1 ? ' × ' + x.m.ny : '') + ' · ' + ECU.hex(x.m.Z) + (x.cap != null ? ' · fixed cap ' + x.cap : '') + (x.above > 0.03 && !(x.share >= 0.2 && x.above <= 0.3) ? ' · value often above it' : '') + (open ? ' · open' : '') + '</span></span><span class="finder__pct">' + p + ' %</span>' +
         '<span style="display:flex;flex-direction:column;gap:3px;align-items:flex-start"><span class="meter"><i style="width:' + p + '%"></i></span><span class="verdict verdict--' + c + '">' + w + '</span></span></button>';
     }).join('') +
     (list.length > shown.length ? '<button class="btn btn--ghost btn--more" type="button" id="ovMore">Show ' + (list.length - shown.length) + ' more</button>' : '') +
-    '<div class="finder__foot">Match = ' + def.charAt(0).toLowerCase() + def.slice(1) + ' 60 %+ follows · 20–59 % partly · below rarely. ' + r.checked + ' of ' + S.maps.length + ' maps could be checked (their axes were matched to log channels); raw map values are compared.</div></div>';
+    '<div class="finder__foot">Match = ' + def.charAt(0).toLowerCase() + def.slice(1) + ' 60 %+ follows · 20–59 % partly · below rarely. ' + r.checked + ' of ' + S.maps.length + ' maps could be checked (their axes were matched to log channels, or one value in every cell); raw map values are compared.</div></div>';
+  // the lowest of the limiters (maps the logged value stays under) per sample
+  const st = r.set;
+  if (st && st.size >= 2 && st.n) {
+    const pc = (x) => Math.round(x * 100) + ' %';
+    h += '<p class="hint" style="margin:8px 0 0"><b>Lowest of ' + st.size + ' limiters</b> (maps the value stays under): matches in ' + pc(st.share) + ' of the samples, median logged ÷ lowest = ' + st.ratio.toFixed(3) +
+      (st.ratio < 0.95 ? ' (another limiter acts that could not be checked, e.g. its axes are not in the log)' : st.ratio > 1.05 ? ' (the value goes above them: a channel may be scaled differently)' : '') +
+      '. Lowest most often: ' + st.active.slice(0, 4).map((x) => esc(mapTitle(x.m)) + ' ' + pc(x.share)).join(', ') + '.</p>';
+  }
   out.innerHTML = h;
   const more = $('ovMore'); if (more) more.onclick = () => { S.ov.findAll = true; renderFound(); };
   out.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => { S.cur = b.dataset.open; S.sel = null; pushRecent(S.cur); renderList(); renderView(); });
@@ -3080,7 +3072,7 @@ function lookupInfo() {
   c.lk.fns = r.fns;
   r.calls.forEach((k) => {
     const m = ent.get(k.entry), two = m.ny > 1;
-    const e = { pc: k.pc, fn: k.fn, x: k.x && k.x.k === 'ram' ? k.x.a : null, y: two && k.y && k.y.k === 'ram' ? k.y.a : null };
+    const e = { pc: k.pc, fn: k.fn, alt: k.alt || 0, x: k.x && k.x.k === 'ram' ? k.x.a : null, y: two && k.y && k.y.k === 'ram' ? k.y.a : null };
     if (!c.lk.byMap.has(m.id)) c.lk.byMap.set(m.id, []); c.lk.byMap.get(m.id).push(e);
     [['x', e.x], ['y', e.y]].forEach(([w, a]) => { if (a == null) return; if (!c.lk.ram.has(a)) c.lk.ram.set(a, []); c.lk.ram.get(a).push({ m, w }); });
   });
@@ -3102,6 +3094,15 @@ function inputName(a) {
   return best ? { n: best.u, how: 'axes', by: [...best.ids] } : { n: '', how: null, by: [] };
 }
 const inputHtml = (a) => { const i = inputName(a); return (i.n ? '<b>' + esc(i.n) + (i.how === 'axes' ? '?' : '') + '</b> ' : '') + '<span class="mono muted">RAM ' + ECU.hex(a) + '</span>'; };
+// a label's axis name against the input the code passes, followed back through RAM copies (names from the label pack)
+function axisWarn(m, x) {
+  const L = label(m), pin = (S.packUsed && S.packUsed.mode === 'address' && S.packUsed.pack.inputs) || {};
+  if (!Object.keys(pin).length || !window.PPC || !PPC.ramOrigins) return [];
+  const c = codeInfo(); if (!c.orig) c.orig = PPC.ramOrigins(S.A.orig, { base: S.base, sda: c.sda });
+  const named = (a) => { const k = Object.keys(pin).find((q) => q.toLowerCase() === ECU.hex(a).toLowerCase()); return k ? pin[k] : null; };
+  const chain = (a) => [{ a, depth: 0, name: named(a) }].concat(c.orig(a, 4).map((o) => ({ a: o.a, depth: o.depth, name: named(o.a) })));
+  return [['X', L.xu, x.x], ['Y', m.ny > 1 ? L.yu : null, x.y]].map(([w, u, a]) => { const t = u && a != null ? ECU.axisCheck(u, chain(a)) : null; return t ? w + ': ' + t : null; }).filter(Boolean);
+}
 const inputText = (a) => { const i = inputName(a); return i.n ? i.n + (i.how === 'axes' ? '?' : '') : 'RAM ' + ECU.hex(a); };
 function codeRefs() {
   const c = codeInfo();
@@ -3383,7 +3384,8 @@ function codePanel(m) {
         fns.map((f) => '<a class="call" href="#" data-cvgo="' + f + '" title="' + ECU.hex(f) + '">' + esc(fnName(f) || 'map lookup') + '</a><span class="mono muted" style="font-size:12px">' + ECU.hex(f) + '</span>').join('<span class="muted">·</span>') + '</span>' +
         '<div class="side-h">Looked up at ' + lks.length + (lks.length === 1 ? ' place' : ' places') + '</div><div class="cvlist">' +
         lks.map((x) => { const f = fnStart(x.pc), n = fnName(f); return '<a class="r4-xref lkrow" href="#" data-cvgo="' + x.pc + '"><span class="r4-xref__addr">' + ECU.hex(x.pc) + '</span><span class="r4-xref__in">in <b>' + (n ? esc(n) : 'unnamed') + '</b> ' + ECU.hex(f) + '</span>' +
-          '<span class="lkrow__in">' + (x.x != null ? 'X ← ' + inputHtml(x.x) : 'X ← computed') + (m.ny > 1 ? (x.y != null ? ' · Y ← ' + inputHtml(x.y) : ' · Y ← computed') : '') + '</span></a>'; }).join('') + '</div>' +
+          '<span class="lkrow__in">' + (x.x != null ? 'X ← ' + inputHtml(x.x) : 'X ← computed') + (m.ny > 1 ? (x.y != null ? ' · Y ← ' + inputHtml(x.y) : ' · Y ← computed') : '') + (x.alt > 1 ? ' · one of ' + x.alt + ' maps, picked on the way' : x.alt ? ' · entry set on another path' : '') + '</span>' +
+          axisWarn(m, x).map((t) => '<span class="lkrow__in" style="color:var(--warn, #b45309)">Check the label: ' + esc(t) + '</span>').join('') + '</a>'; }).join('') + '</div>' +
         '<p class="help" style="margin:0">Each place passes the directory entry of #' + m.idx + ' and its inputs to the lookup. An input name with "?" comes from the axes of named maps that read the same variable; "computed" means the value is worked out just before the call.</p></div>';
     }
     const lkKey = Object.keys(PF).find((k) => PF[k].startsWith(m.ny > 1 ? 'map lookup 2D' : 'map lookup 1D')), lk = lkKey ? ECU.parseHex(lkKey) : null;
@@ -3559,7 +3561,11 @@ function preflight() {
     let big = 0; a.forEach((v, k) => { if (v !== o[k] && o[k] && Math.abs(v - o[k]) / Math.abs(o[k]) > 0.3) big++; });
     if (big) { nBig++; add('warn', esc(mapTitle(m)) + ': ' + big + ' cell' + (big === 1 ? '' : 's') + ' changed by more than 30 %', { sub: 'Check them in the table; a slip on the keyboard looks like this.' }); }
     for (const c of ensureCopies(m).list) {
-      let d = 0; for (let k = c.from; k <= c.to; k++) if (ECU.readAt(W, c.at + ECU.cellBytes(m) * (k - c.from), ECU.cellBytes(m), false, S.le, m.fl) !== a[k]) d++;
+      // a copy that already differed from the map in the original (a variant for another model) is no copy to keep equal
+      const cell = (B, k) => ECU.readAt(B, c.at + ECU.cellBytes(m) * (k - c.from), ECU.cellBytes(m), false, S.le, m.fl);
+      let d0 = 0; for (let k = c.from; k <= c.to; k++) if (cell(O, k) !== o[k]) d0++;
+      if (d0) continue;
+      let d = 0; for (let k = c.from; k <= c.to; k++) if (cell(W, k) !== a[k]) d++;
       if (d) { nCopy++; add('warn', esc(mapTitle(m)) + ': the copy at ' + ECU.hex(c.at) + ' differs in ' + d + ' cell' + (d === 1 ? '' : 's'), { sub: c.on ? 'The copy is ticked but not the same: edit again or check Copies &amp; axes.' : 'The copy is not ticked. If the ECU reads it too, tick it in Copies &amp; axes and edit again.' }); }
     }
     ['x', 'y'].forEach((w) => { if (w === 'y' && m.ny < 2) return; const ax = ECU.axisValues(W, m, w, S.le); if (ax.length > 1 && ax.some((v, i) => i && v <= ax[i - 1])) { nAx++; add('warn', esc(mapTitle(m)) + ': the ' + w.toUpperCase() + ' axis no longer rises steadily', { sub: 'The ECU looks up between two axis points; a step back makes the lookup jump.' }); } });

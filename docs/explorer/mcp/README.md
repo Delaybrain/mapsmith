@@ -15,7 +15,8 @@ It uses the same `core.js` as the browser page. It needs only [Node.js](https://
 | `open_log` | Opens a FORScan `.fsl` or CSV log and lists its channels and ranges. |
 | `log_series` | Gives channels over time, thinned but with the peaks kept, for a pull or a tip-in. |
 | `log_on_map` | Shows where the engine ran on a map (samples per cell), the map value at the logged points, and an optional comparison with a logged channel. |
-| `find_limiters` | Answers which maps a logged value follows: ranks all maps by matching samples. |
+| `find_limiters` | Answers which maps a logged value follows: ranks all maps by matching samples, marks maps with one value in every cell as fixed caps, and checks the lowest of the limiters per sample (how often it matches, median logged / lowest, which one is lowest how often). |
+| `list_lookups` | Every map lookup in a range of the code with its map, X / Y inputs and two checks: calls whose map was not found, and labels whose axis name does not fit the input (followed back through RAM copies). Delphi PowerPC. |
 | `edit_map` | Changes cells in a **working copy** (set, add, percent, or a whole table). Known copies from the label pack are written too. |
 | `undo_edit` | Takes back the last edit. |
 | `save_ecu_file` | Writes the working copy to a **new** file and never overwrites one. Checksum correction is an experimental option. |

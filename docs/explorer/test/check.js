@@ -341,5 +341,38 @@ ok(!ECU.dtcEmission(0x0335) && !ECU.dtcEmission(0x0190) && !ECU.dtcEmission(0xC1
   ok(ECU.findDtcLists(buf.slice(0, 0x2000), true).length === 0, 'no fault code list in random data');
 }
 
+{
+  // a 1-byte boost value above 255 starts again at 0; the straight dip FORScan draws is put back
+  const v = Float64Array.from([240, 250, 252, 227, 202, 177, 152, 126, 101, 76, 51, 26, 1, 26, 50, 75, 99, 124, 149, 173, 198, 222, 247, 245]);
+  ok(ECU.unwrapByte(v) === 1 && v[12] === 257 && Math.max(...v) === 257 && v.every((x, i) => !i || Math.abs(x - v[i - 1]) <= 10), 'byte wrap of the OBD boost value put back');
+  const w = Float64Array.from([100, 40, 30, 20, 30, 40, 100]); ok(ECU.unwrapByte(w) === 0, 'a real dip stays');
+  // limiters: the value follows the lowest of two maps; a fixed cap; a map it goes above is no limiter
+  const mk = (id, z, nx) => ({ id, idx: id, nx, ny: 1, z });
+  const A = mk(1, [100, 100, 100, 100], 4), Bm = mk(2, [300, 150, 50], 3), C = mk(3, [80, 80, 80, 80], 4), Dm = mk(4, [10, 10, 10], 3);
+  const rpm = [], y = [], idx = [];
+  for (let k = 0; k < 300; k++) { const x = (k % 100) / 50; rpm.push(x); const b = x <= 1 ? 300 - 150 * x : 150 - 100 * (x - 1); y.push(Math.min(100, b, 120)); idx.push(k); }
+  const r = ECU.findLimiters({ maps: [A, Bm, Dm], z: (m) => m.z, axis: () => [0, 1, 2], chan: () => rpm, ch: y, idx });
+  ok(r.set.share > 0.95 && Math.abs(r.set.ratio - 1) < 0.01 && r.list.find((x) => x.m.id === 1).cap === 100 && !r.list.some((x) => x.m.id === 4), 'lowest of the limiters explains the value; constant map marked as fixed cap');
+  ok(ECU.axisCheck('intake air (K x 10)', [{ a: 1, depth: 0, name: 'intake air temperature' }, { a: 2, depth: 1, name: 'boost pressure, filtered' }]) && !ECU.axisCheck('boost pressure (kPa)', [{ a: 1, depth: 0, name: 'boost pressure, filtered' }]) && !ECU.axisMismatch('fuel quantity (raw)', 'fuel quantity for rail pressure'), 'axis name checked along the copies of its input');
+}
+{
+  // PowerPC: an entry set on two paths before one call (a switch): both maps found for the call
+  const PPCm = require('../ppc.js'), W = [];
+  const put = (w) => W.push(w >>> 0);
+  put(0x2C030000);            // 0x00 cmpwi r3,0
+  put(0x41820010);            // 0x04 beq 0x14
+  put(0x3FE00006);            // 0x08 lis r31,6
+  put(0x3BFF1000);            // 0x0C addi r31,r31,0x1000   (0x61000)
+  put(0x4800000C);            // 0x10 b 0x1C
+  put(0x3FE00006);            // 0x14 lis r31,6
+  put(0x3BFF2000);            // 0x18 addi r31,r31,0x2000   (0x62000)
+  put(0x387F0000);            // 0x1C addi r3,r31,0
+  put(0x48000005);            // 0x20 bl 0x24
+  put(0x4E800020);            // 0x24 blr
+  const buf = new Uint8Array(W.length * 4); W.forEach((w, i) => { buf[4 * i] = w >>> 24; buf[4 * i + 1] = (w >>> 16) & 255; buf[4 * i + 2] = (w >>> 8) & 255; buf[4 * i + 3] = w & 255; });
+  const al = PPCm.addrAlternatives(buf, { base: 0, sda: [] })(0x20, 3);
+  ok(al && al.length === 2 && al.includes(0x61000) && al.includes(0x62000), 'PowerPC: entry from two paths before one call (' + (al ? al.map((a) => a.toString(16)).join(',') : 'none') + ')');
+}
+
 console.log(fails ? fails + ' FAILED' : 'all checks passed');
 process.exit(fails ? 1 : 0);

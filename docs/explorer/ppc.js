@@ -199,9 +199,95 @@
     };
     return (pc, reg) => src(pc, reg, 0);
   };
+  // Every address a register can hold at pc, following the paths that jump in through branches as well as the straight
+  // one (a switch that sets r31 to one of three directory entries before a common call). Only addresses built from
+  // lis / addis / addi / ori (also through r2 / r13) and copies by mr / addi rX, rY, 0. Returns [addresses] or null.
+  PPC.addrAlternatives = function (buf, opts) {
+    const base = opts.base || 0, sda = opts.sda || [], N = buf.length;
+    const W = (a) => { const o = a - base; return o >= 0 && o + 4 <= N ? word(buf, o) : 0; };
+    let incoming = null;
+    const inc = () => {
+      if (incoming) return incoming;
+      incoming = new Map();
+      for (let o = 0; o + 4 <= N; o += 4) {
+        const w = word(buf, o), op = w >>> 26; if ((op !== 18 && op !== 16) || (w & 1)) continue;
+        const pc = o + base, t = op === 18 ? ((w & 2) ? sx(w & 0x3fffffc, 26) : pc + sx(w & 0x3fffffc, 26)) : ((w & 2) ? sx(w & 0xfffc, 16) : pc + sx(w & 0xfffc, 16));
+        const k = t >>> 0; if (!incoming.has(k)) incoming.set(k, []); incoming.get(k).push(pc);
+      }
+      return incoming;
+    };
+    // walk back from position p (the instruction before p is looked at next) for register reg; `want` 'addr' or a
+    // pending addi offset chain: returns a Set of addresses or null when one path gives no address
+    const walk = (p, reg, add, budget, seen) => {
+      const out = new Set();
+      const go = (p, reg, add, budget) => {
+        if (budget <= 0 || out.size > 16) return false;
+        const key = p + ':' + reg + ':' + add; if (seen.has(key)) return true; seen.add(key);
+        for (let q = p - 4, n = 0; n < 64; q -= 4, n++) {
+          // paths that jump in right here (to q + 4)
+          const ins = inc().get((q + 4) >>> 0);
+          if (ins) for (const s of ins) if (s !== q && !go(s, reg, add, budget - 1)) return false;
+          const w = W(q), op = w >>> 26, rt = (w >>> 21) & 31, ra = (w >>> 16) & 31, rb = (w >>> 11) & 31, d = sx(w & 0xffff, 16), xo = (w >>> 1) & 0x3ff;
+          if (!w || w === 0x4e800020) return ins ? true : false;                                  // start of the function
+          if (op === 18 && !(w & 1)) return !!ins;                                                 // an unconditional branch: no fall-through
+          if (op === 16) continue;
+          if (op === 18) { if (reg >= 3 && reg <= 12) return false; continue; }
+          if (op === 31 && xo === 444 && ra === reg) { if (rt !== rb) return false; reg = rt; continue; }   // mr
+          if (op === 14 && rt === reg) {                                                           // addi / li
+            if (ra === 0) return false;
+            if (ra === 2 || ra === 13) { const b = sdaAt(sda, ra, q); if (b == null) return false; out.add((b + d + add) >>> 0); return true; }
+            add += d; reg = ra; continue;
+          }
+          if (op === 15 && rt === reg) {                                                           // addis / lis
+            if (ra === 0) { out.add(((d << 16) + add) >>> 0); return true; }
+            if (ra === 2 || ra === 13) { const b = sdaAt(sda, ra, q); if (b == null) return false; out.add((b + (d << 16) + add) >>> 0); return true; }
+            return false;
+          }
+          if (op === 24 && ra === reg) {                                                           // ori: low half of a lis / ori pair
+            const hi = walk(q, rt, 0, budget - 1, new Set()); if (!hi) return false;
+            for (const h of hi) out.add(((h | (w & 0xffff)) + add) >>> 0); return true;
+          }
+          const isStore = op >= 36 && op <= 47 && !(op >= 40 && op <= 43) && op !== 46;
+          const toRa = op === 21 || op === 20 || op === 23 || (op >= 24 && op <= 29) || (op === 31 && [24, 26, 28, 60, 124, 284, 316, 412, 476, 536, 792, 824, 922, 954].includes(xo));
+          if (op === 46 && reg >= rt) return false;                                                // lmw restores it
+          if (!isStore && (op === 31 || (op >= 7 && op <= 13) || (op >= 20 && op <= 29) || (op >= 32 && op <= 35) || (op >= 40 && op <= 43)) && (toRa ? ra : rt) === reg) return false;
+        }
+        return false;
+      };
+      return go(p, reg, add, budget) && out.size ? out : null;
+    };
+    return (pc, reg) => { const r = walk(pc, reg, 0, 12, new Set()); return r ? [...r] : null; };
+  };
+  // Where a RAM variable gets its value: the variables (or calibration values) the program copies into it, a few steps
+  // back (0x3FAD5C <- 0x3FAF6E <- ...). Returns origins(addr) -> [{ a, depth }] (nearest first).
+  PPC.ramOrigins = function (buf, opts) {
+    const base = opts.base || 0, sda = opts.sda || [], N = buf.length, arg = PPC.argResolver(buf, opts);
+    const stores = new Map();
+    for (let o = 0; o + 4 <= N; o += 4) {
+      const w = word(buf, o), op = w >>> 26, ra = (w >>> 16) & 31;
+      if ((op !== 44 && op !== 36) || (ra !== 13 && ra !== 2)) continue;
+      const pc = o + base, b = sdaAt(sda, ra, pc); if (b == null) continue;
+      const a = (b + sx(w & 0xffff, 16)) >>> 0;
+      if (!stores.has(a)) stores.set(a, []); stores.get(a).push({ pc, rt: (w >>> 21) & 31 });
+    }
+    return (addr, maxDepth) => {
+      const out = [], seen = new Set([addr]);
+      let level = [addr];
+      for (let d = 1; d <= (maxDepth || 3) && level.length; d++) {
+        const next = [];
+        for (const a of level) for (const st of stores.get(a) || []) {
+          const r = arg(st.pc, st.rt);
+          if (r && r.k === 'ram' && !seen.has(r.a)) { seen.add(r.a); out.push({ a: r.a, depth: d }); next.push(r.a); }
+        }
+        level = next.slice(0, 8);
+      }
+      return out;
+    };
+  };
   PPC.lookupCalls = function (buf, opts) {
     const base = opts.base || 0, isEntry = opts.isEntry, N = buf.length;
     const arg = PPC.argResolver(buf, opts), src = (pc, reg) => arg(pc, reg);
+    const alts = PPC.addrAlternatives(buf, opts);
     const sites = new Map();
     for (let o = 0; o + 4 <= N; o += 4) {
       const w = word(buf, o); if ((w >>> 26) !== 18 || !(w & 1)) continue;
@@ -217,7 +303,14 @@
       const table = res.filter((r) => r.e && r.e.k === 'table' && r.e.stride > 0 && isEntry(r.e.a));
       if (direct.length < 3 || (direct.length + table.length) * 2 < pcs.length) return;
       fns.push({ fn: t, calls: pcs.length });
-      direct.forEach((r) => calls.push({ pc: r.pc, fn: t, entry: r.e.a, x: src(r.pc, 4, 0), y: src(r.pc, 5, 0) }));
+      direct.forEach((r) => {
+        // the entry may reach the call on other paths too (a switch over several maps): then one call per entry
+        const al = alts(r.pc, 3), more = al && al.length > 1 && al.every(isEntry) ? al : null;
+        if (more) more.forEach((a) => calls.push({ pc: r.pc, fn: t, entry: a, x: src(r.pc, 4, 0), y: src(r.pc, 5, 0), alt: more.length }));
+        else calls.push({ pc: r.pc, fn: t, entry: r.e.a, x: src(r.pc, 4, 0), y: src(r.pc, 5, 0) });
+      });
+      // calls whose entry comes only through branches (no straight-line value)
+      res.filter((r) => !r.e).forEach((r) => { const al = alts(r.pc, 3); if (al && al.every(isEntry)) al.forEach((a) => calls.push({ pc: r.pc, fn: t, entry: a, x: src(r.pc, 4, 0), y: src(r.pc, 5, 0), alt: al.length })); });
       // a table of entries picked by an index (variants): every entry from the base on, as long as they are entries
       table.forEach((r) => { const x = src(r.pc, 4, 0), y = src(r.pc, 5, 0), ix = r.e.idx && r.e.idx.k === 'ram' ? r.e.idx.a : null;
         for (let i = 0, a = r.e.a; i < 32 && isEntry(a); i++, a += r.e.stride) calls.push({ pc: r.pc, fn: t, entry: a, x, y, variant: i, of: ix }); });

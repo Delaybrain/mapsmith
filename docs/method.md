@@ -36,6 +36,7 @@
 ## 6. Flash and log again
 
 - The previous file always stays ready as a way back.
+- Make the flash itself safe. Older ECUs that flash over a slow bus (Ford J1850 / SCP, for example, takes about 15 minutes) are sensitive to interruptions and noise: a battery charger or a strong battery on the car, the laptop on its own battery with sleep turned off, a short USB cable, good ground points, nothing else switched on.
 - Drive gently at first: watch for warning lights, limp mode and stored faults.
 - Define abort criteria before the drive.
 - Then the same logs as before, so the comparison is fair.
