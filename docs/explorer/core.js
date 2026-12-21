@@ -2150,6 +2150,18 @@
     return null;
   };
 
+  // PowerPC program code in a big-endian file: many function returns (blr) and stack frames (stwu r1). A HEX / S-record
+  // image with a wide address range may hold data in a small part only and still carry the whole program.
+  ECU.hasPpcCode = function (buf) {
+    let blr = 0, stwu = 0;
+    for (let o = 0; o + 4 <= buf.length; o += 4) {
+      if (buf[o] === 0x4e && buf[o + 1] === 0x80 && buf[o + 2] === 0x00 && buf[o + 3] === 0x20) blr++;
+      else if (buf[o] === 0x94 && buf[o + 1] === 0x21) stwu++;
+      if (blr >= 50 && stwu >= 50) return true;
+    }
+    return false;
+  };
+
   // fractional position of x on an increasing axis (clamped)
   ECU.axisPos = function (ax, x) {
     const n = ax.length;

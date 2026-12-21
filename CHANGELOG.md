@@ -9,6 +9,7 @@
 - Connector: `list_lookups` lists every map lookup in a code range with its map and inputs, and flags calls whose map was not found and labels whose axis does not fit.
 - The check before saving no longer warns about a copy that already differed from its map in the original file (a variant for another model).
 - Method: a note on making a slow flash (e.g. Ford J1850 / SCP) safe.
+- A HEX / S-record file with a wide address range and PowerPC program code in it (Bosch ME9, Mercedes Delphi) is no longer called a calibration-only read, so the code view, `disassemble` and the lookups work on it. The app no longer took that flag over from the file opened before.
 
 ## 1.4.0 (2026-12-09)
 

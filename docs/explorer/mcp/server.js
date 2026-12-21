@@ -241,7 +241,7 @@ tool('open_ecu_file', 'Open an ECU flash file from disk as file A (the file you 
     // C167 (Bosch ME7): disassemble reads it; a read without addresses runs from 0x800000
     S.c167 = !S.tc && S.le && C167.isCode(buf).code ? { dpps: C167.dpps(buf), base: img ? img.base : 0x800000 } : null;
     if (a.definition) { S.lab = new Map(); S.packUsed = null; } else applyLabels();
-    { const sp = dataSpan(buf); S.calOnly = sp.lo >= 0 && sp.frac < 0.4 && !S.tc ? sp : null; }
+    { const sp = dataSpan(buf); S.calOnly = sp.lo >= 0 && sp.frac < 0.4 && !S.tc && !S.c167 && !(!S.le && ECU.hasPpcCode(buf)) ? sp : null; }
     S.values = null; S.refs = null; S.sda = null;
     const named = S.maps.filter((m) => name(m)).length, cs = checksumText();
     return ['File A: ' + S.A.name + ' (' + buf.length + ' bytes, ' + (S.le ? 'little' : 'big') + '-endian)',

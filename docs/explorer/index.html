@@ -1603,7 +1603,7 @@ function scan() {
   // C167 (Bosch ME7 and other 16-bit ECUs): code view, and maps passed to the lookup routines (far pointers in R12/R13,
   // R14/R15 or on the stack); a read without addresses gets base 0x800000
   S.c167 = null;
-  if (!S.tc && window.C167 && S.le && !S.calOnly && (S.det === 'auto' || S.det === 'inline' || S.det === 'both')) {
+  if (!S.tc && window.C167 && S.le && (S.det === 'auto' || S.det === 'inline' || S.det === 'both')) {   // C167.isCode decides (S.calOnly is not set yet here)
     try {
       if (C167.isCode(buf).code) {
         S.c167 = { dpps: C167.dpps(buf) };
@@ -1668,7 +1668,7 @@ function scan() {
   maps = maps.filter((m) => !(m.src === 'inline' && ['x', 'y'].some((w) => { if (w === 'y' && m.ny < 2) return false; const a = ECU.axisValues(buf, m, w, S.le); return a.length >= 12 && a.every((v, i) => !i || v - a[i - 1] === 1); })));
   for (const d of S.user.maps || []) maps.push(manualMap(d));
   S.maps = maps; S.info = info; S.axisObjs = null; S.code = null; S.noise = null;
-  { const sp = dataSpan(buf); S.calOnly = sp.lo >= 0 && sp.frac < 0.4 && !S.tc ? sp : null; }   // program code found: not a calibration-only read, however empty the rest is
+  { const sp = dataSpan(buf); S.calOnly = sp.lo >= 0 && sp.frac < 0.4 && !S.tc && !S.c167 && !(!S.le && ECU.hasPpcCode(buf)) ? sp : null; }   // program code found: not a calibration-only read, however empty the rest is
   // axes the user picked for tables without axes
   for (const m of maps) { const a = (S.user.axes || {})[mapKey(m)]; if (a) applyAxes(m, a); }
   applyLabels();
